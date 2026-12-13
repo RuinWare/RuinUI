@@ -1,5 +1,4 @@
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/RuinWare/RuinUI/refs/heads/main/Library.lua?token=GHSAT0AAAAAAEQ57ERRTVD5UVWRHR7UIE522Y66CNQ"))()
-
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/RuinWare/RuinUI/refs/heads/main/Library.lua"))()
 local window = Library:CreateWindow({
     name = "Test",
     subtitle = "testing",
