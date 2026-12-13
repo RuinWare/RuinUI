@@ -62,8 +62,8 @@ ve:CreateButton({
           print("button clicked")
       end,
   })
-tab:CreateButton({
-      name = "Button",
+ve:CreateButton({
+      name = "Button w/ mb and kb",
       haveKeybinds = true,
       haveMB = true,
       callback = function()
