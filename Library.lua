@@ -1,3 +1,4 @@
+--// lstrip
 local _AS = (function()
 	local _a = game:GetService("Players")
 	local _b = game:GetService("RunService")
@@ -861,7 +862,7 @@ local _AS = (function()
 		local _eD = 0.50
 		local _eE = 0.4
 		local _eF = 6
-		local _eG = -30
+		local _eG = 0
 		local _eH = 5
 		local _eI = 9
 		local _eJ = 26
@@ -871,7 +872,7 @@ local _AS = (function()
 		local _eN = 10                  
 		local _eO = true                     
 		local _eP = "MobileButtons_Positions.json" 
-		local _eQ = { default = "Default", pill = "Pill", circle = "Circle" } 
+		local _eQ = { default = "Square", pill = "Pill", circle = "Circle" } 
 		local _eR = 1                       
 
 		local _eS = "DraggableBoxGui" 
