@@ -1,4 +1,3 @@
---// removeprefix
 local _AS = (function()
 	local _a = game:GetService("Players")
 	local _b = game:GetService("RunService")
