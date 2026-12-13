@@ -1,4 +1,4 @@
---// lstrip
+--// removeprefix
 local _AS = (function()
 	local _a = game:GetService("Players")
 	local _b = game:GetService("RunService")
@@ -55,10 +55,10 @@ local _AS = (function()
 	
 	local _q = {
 		base = Color3.fromRGB(11, 11, 11),
-		baseAlpha = 0.02,
-		alpha = 0.02,
+		baseAlpha = 0.06,
+		alpha = 0.06,
 		panel = Color3.fromRGB(15, 15, 15),
-		panelAlpha = 0.02,
+		panelAlpha = 0.06,
 		card = Color3.fromRGB(21, 21, 21),
 		line = Color3.fromRGB(35, 35, 35),
 		chip = Color3.fromRGB(29, 29, 29),
