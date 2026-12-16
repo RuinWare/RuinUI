@@ -1,25 +1,46 @@
-local _AS = (function()
-	local _a = game:GetService("Players")
-	local _b = game:GetService("RunService")
-	local _c = game:GetService("TweenService")
-	local _d = game:GetService("UserInputService")
-	local _e = game:GetService("GuiService")
-	local _f = game:GetService("HttpService")
-	local _g = game:GetService("TextService")
+-- Library (the main UI)
+--
+-- Big, resizable, draggable window: sidebar tabs, sections, two rows that scroll together, a profile card,
+-- search, a Settings tab that is always there, notifications and toasts.
+--
+-- The first part is the library body (it only declares things, nothing is built until CreateWindow is called).
+-- Everything below "TEST" builds a window to try it out. To use the body from a loadstring, put it in its own
+-- file and end it with `return Library`.
+--
+-- Saving: everything goes to  RuinWare/<Script-Name>/  (the window name, spaces become "-"):
+--   Settings.json   the Settings tab's settings
+--   Configs/        one file per saved configuration (My-Config.json shows in game as "My Config")
+--   Extras/         last session, window position, mobile button positions
+--
+-- Handles: every Create... call returns a handle (Hide / Show; a toggle's handle can also create children). Read and write values through the window:
+--   window.Flags.MyFlag        read a value        window.Flags.MyFlag = true    write it (UI + callback)
+--   window:Get("MyFlag")       the same read        window:Set("MyFlag", true)    the same write
 
-	local _h = { Windows = {} }
+----------------------------------------------------------------
+-- LIBRARY BODY
+----------------------------------------------------------------
+local Library = (function()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local TweenService = game:GetService("TweenService")
+	local UserInputService = game:GetService("UserInputService")
+	local GuiService = game:GetService("GuiService")
+	local HttpService = game:GetService("HttpService")
+	local TextService = game:GetService("TextService")
 
-	
-	local _i = 105495420516711
-	local _j = 79433481401060
-	local _k = 77209819096039
-	local _l = 140694242057630
-	local _m = 123906774409861
-	local _n = 94713520185581 
-	local _o = "rbxassetid://138843696730147"
+	local Library = { Windows = {} }
 
-	
-	local _p = {
+	-- the icons that are part of the UI itself (they are not declared in your script)
+	local ICON_CLOSE = 105495420516711
+	local ICON_CLOSE_CROPPED = 79433481401060
+	local ICON_SEARCH = 77209819096039
+	local ICON_SETTINGS = 140694242057630
+	local ICON_DOTS = 123906774409861
+	local ICON_DROPDOWN = 94713520185581 -- the arrow in dropdowns: put an asset id here (it turns when the list opens). 0 = a drawn arrow
+	local GLOW_ASSET = "rbxassetid://138843696730147"
+
+	-- sizes (pixels)
+	local C = {
 		HEADER_H = 50,
 		SIDEBAR_W = 160,
 		PANEL_PAD = 8,
@@ -33,10 +54,10 @@ local _AS = (function()
 		MIN_SIZE = Vector2.new(500, 280),
 		MAX_SIZE = Vector2.new(1100, 760),
 		SCREEN_MARGIN = 6,
-		
+		-- drag bar + resize corner (same as the mobile buttons)
 		BAR_DISTANCE = 5,
-		BAR_SIZE = Vector2.new(130, 3),
-		BAR_SIZE_ACTIVE = Vector2.new(150, 4),
+		BAR_SIZE = Vector2.new(120, 3),
+		BAR_SIZE_ACTIVE = Vector2.new(140, 4),
 		BAR_HIT = Vector2.new(130, 22),
 		DRAG_FOLLOW_SPEED = 9,
 		RESIZE_FOLLOW_SPEED = 26,
@@ -49,15 +70,15 @@ local _AS = (function()
 		GLOW_BRIGHTNESS = 0.14,
 		GLOW_SLICE = 0.4,
 	}
-	_p.BAR_BELOW = _p.BAR_DISTANCE + _p.BAR_HIT.Y / 2
+	C.BAR_BELOW = C.BAR_DISTANCE + C.BAR_HIT.Y / 2
 
-	
-	local _q = {
+	-- colors (plain gray, no blue)
+	local T = {
 		base = Color3.fromRGB(11, 11, 11),
-		baseAlpha = 0.06,
-		alpha = 0.06,
+		baseAlpha = 0.02,
+		alpha = 0.02,
 		panel = Color3.fromRGB(15, 15, 15),
-		panelAlpha = 0.06,
+		panelAlpha = 0.02,
 		card = Color3.fromRGB(21, 21, 21),
 		line = Color3.fromRGB(35, 35, 35),
 		chip = Color3.fromRGB(29, 29, 29),
@@ -65,30 +86,32 @@ local _AS = (function()
 		selected = Color3.fromRGB(28, 28, 28),
 		text = Color3.fromRGB(232, 232, 232),
 		sub = Color3.fromRGB(124, 124, 124),
-		green = Color3.fromRGB(145, 167, 146),
+		green = Color3.fromRGB(145, 167, 146), -- the accent (a theme can change it)
+		knobOn = Color3.new(1, 1, 1),            -- the knob of a switch that is on
+		onAccent = Color3.fromRGB(232, 232, 232), -- text that sits on the accent
 		off = Color3.fromRGB(41, 41, 41),
 		knobOff = Color3.fromRGB(118, 118, 118),
 		white = Color3.new(1, 1, 1),
 	}
 
-	local _r, _s, _t, _u, _v, _w, _x = {}, {}, {}, {}, {}, {}, {}
+	local U, D, K, S, N, E, W = {}, {}, {}, {}, {}, {}, {}
 
-	
-	
-	
+	----------------------------------------------------------------
+	-- Helpers
+	----------------------------------------------------------------
 	do
-		local _y = nil
-		local _z = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-		local _A = Random.new()
+		local gui = nil
+		local CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+		local rng = Random.new()
 
-		
-		
-		
-		
-		
-		
-		
-		local _B = {
+		-- Every animation picks a curve that fits what it does:
+		--   out     plain ease out                       soft    gentle ease out (hover tints)
+		--   fade    ease in AND out (fades, colors)      glide   quart out (things that move and land)
+		--   settle  quint out (big entrances)            expo    expo out (drops in fast, then floats)
+		--   exit    ease in (leaving: speeds up)         morph   quart in-out (size changes)
+		--   turn    cubic in-out (rotations)             press   quick ease out (pressed down)
+		--   track   quick, follows your finger
+		local EASE = {
 			out = { Enum.EasingStyle.Cubic, Enum.EasingDirection.Out },
 			soft = { Enum.EasingStyle.Sine, Enum.EasingDirection.Out },
 			fade = { Enum.EasingStyle.Sine, Enum.EasingDirection.InOut },
@@ -102,328 +125,357 @@ local _AS = (function()
 			track = { Enum.EasingStyle.Quad, Enum.EasingDirection.Out },
 		}
 
-		function _r.tween(_C, _D, _E, _F)
-			local _H = _B[_F or "out"] or _B.out
-			local _I = math.max(_D * 1.3, 0.14)
-			if _F == "track" or _F == "press" then _I = math.max(_D, 0.06) end
-			local _J = _c:Create(_C, TweenInfo.new(_I, _H[1], _H[2]), _E)
-			_J:Play()
-			return _J
+		function U.tween(obj, time, props, kind)
+			local curve = EASE[kind or "out"] or EASE.out
+			local duration = math.max(time * 1.3, 0.14)
+			if kind == "track" or kind == "press" then duration = math.max(time, 0.06) end
+			local t = TweenService:Create(obj, TweenInfo.new(duration, curve[1], curve[2]), props)
+			t:Play()
+			return t
 		end
 
-		function _r.make(_K, _L, _M)
-			local _N = Instance.new(_K)
-			for _O, _P in pairs(_L) do
-				_N[_O] = _P
+		function U.make(class, props, parent)
+			local inst = Instance.new(class)
+			for key, value in pairs(props) do
+				inst[key] = value
 			end
-			_N.Parent = _M
-			return _N
+			inst.Parent = parent
+			return inst
 		end
 
-		function _r.corner(_Q, _R)
-			return _r.make("UICorner", { CornerRadius = typeof(_R) == "UDim" and _R or UDim.new(0, _R) }, _Q)
+		function U.corner(parent, radius)
+			return U.make("UICorner", { CornerRadius = typeof(radius) == "UDim" and radius or UDim.new(0, radius) }, parent)
 		end
 
-		function _r.stroke(_S, _T, _U, _V)
-			return _r.make("UIStroke", {
-				Color = _T or _q.line,
-				Transparency = _U or 0,
-				Thickness = _V or 1,
+		function U.stroke(parent, color, transparency, thickness)
+			return U.make("UIStroke", {
+				Color = color or T.line,
+				Transparency = transparency or 0,
+				Thickness = thickness or 1,
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			}, _S)
+			}, parent)
 		end
 
-		
-		function _r.rim(_W, _X, _Y, _Z)
-			local _ba = _r.stroke(_W, _q.white, 0)
-			_r.make("UIGradient", {
+		-- Themes only change the accent color (an ON toggle, the slider fill, the open-tab bar ...).
+		local THEMES = {
+			default = Color3.fromRGB(145, 167, 146),
+			purple = Color3.fromRGB(156, 145, 167),
+			ultra = Color3.fromRGB(254, 254, 254),
+		}
+
+		function U.themeAccent(name)
+			return THEMES[tostring(name or "default"):lower()] or THEMES.default
+		end
+
+		-- makes this accent the one every new piece of UI is built with
+		-- (a very light accent gets a dark switch knob and dark text on it, so they stay readable)
+		function U.setAccent(accent)
+			T.green = accent
+			local luma = 0.2126 * accent.R + 0.7152 * accent.G + 0.0722 * accent.B
+			if luma > 0.7 then
+				T.knobOn = Color3.fromRGB(24, 24, 24)
+				T.onAccent = Color3.fromRGB(14, 14, 14)
+			else
+				T.knobOn = Color3.new(1, 1, 1)
+				T.onAccent = Color3.fromRGB(232, 232, 232)
+			end
+		end
+
+		function U.useTheme(window)
+			if window and window._accent then U.setAccent(window._accent) end
+		end
+
+		-- a thin rim light: brighter at the top edge, fading toward the bottom. shade = a faint darkening toward the bottom
+		function U.rim(parent, top, bottom, shade)
+			local stroke = U.stroke(parent, T.white, 0)
+			U.make("UIGradient", {
 				Rotation = 90,
 				Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, _X or 0.82),
-					NumberSequenceKeypoint.new(1, _Y or 0.95),
+					NumberSequenceKeypoint.new(0, top or 0.82),
+					NumberSequenceKeypoint.new(1, bottom or 0.95),
 				}),
-			}, _ba)
-			if _Z then
-				_r.make("UIGradient", {
+			}, stroke)
+			if shade then
+				U.make("UIGradient", {
 					Rotation = 90,
 					Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(214, 214, 214)),
-				}, _W)
+				}, parent)
 			end
-			return _ba
+			return stroke
 		end
 
-		function _r.label(_bb, _bc)
-			local _bd = {
+		function U.label(parent, props)
+			local p = {
 				BackgroundTransparency = 1,
 				Text = "",
-				TextColor3 = _q.text,
+				TextColor3 = T.text,
 				TextSize = 12,
 				Font = Enum.Font.GothamMedium,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextTruncate = Enum.TextTruncate.AtEnd,
 			}
-			for _be, _bf in pairs(_bc) do _bd[_be] = _bf end
-			return _r.make("TextLabel", _bd, _bb)
+			for key, value in pairs(props) do p[key] = value end
+			return U.make("TextLabel", p, parent)
 		end
 
-		function _r.button(_bg, _bh)
-			local _bi = {
+		function U.button(parent, props)
+			local p = {
 				BackgroundTransparency = 1,
 				Text = "",
 				AutoButtonColor = false,
 				Selectable = false,
 			}
-			for _bj, _bk in pairs(_bh or {}) do _bi[_bj] = _bk end
-			return _r.make("TextButton", _bi, _bg)
+			for key, value in pairs(props or {}) do p[key] = value end
+			return U.make("TextButton", p, parent)
 		end
 
-		function _r.isPress(_bl)
-			return _bl.UserInputType == Enum.UserInputType.MouseButton1
-				or _bl.UserInputType == Enum.UserInputType.Touch
+		function U.isPress(input)
+			return input.UserInputType == Enum.UserInputType.MouseButton1
+				or input.UserInputType == Enum.UserInputType.Touch
 		end
 
-		function _r.p2(_bm)
-			return Vector2.new(_bm.Position.X, _bm.Position.Y)
+		function U.p2(input)
+			return Vector2.new(input.Position.X, input.Position.Y)
 		end
 
-		
-		
-		function _r.insetMode(_bn, _bo)
-			local _bp = _e:GetGuiInset().Y
-			local _bq, _br = _bo.AbsolutePosition.Y, _bo.AbsoluteSize.Y
-			local function _bs(_bt) return _bt >= _bq - 2 and _bt <= _bq + _br + 2 end
-			local _bu, _bv = _bs(_bn.Position.Y), _bs(_bn.Position.Y + _bp)
-			if _bu and not _bv then return false end
-			if _bv and not _bu then return true end
-			return _bn.UserInputType ~= Enum.UserInputType.Touch
+		-- Pointer height vs GUI height. Mouse positions come without the top bar inset, touch positions don't need it.
+		-- The first press settles it: the pointer has to be inside the thing that was pressed.
+		function U.insetMode(input, target)
+			local inset = GuiService:GetGuiInset().Y
+			local top, height = target.AbsolutePosition.Y, target.AbsoluteSize.Y
+			local function inside(y) return y >= top - 2 and y <= top + height + 2 end
+			local plain, shifted = inside(input.Position.Y), inside(input.Position.Y + inset)
+			if plain and not shifted then return false end
+			if shifted and not plain then return true end
+			return input.UserInputType ~= Enum.UserInputType.Touch
 		end
 
-		function _r.pointerY(_bw, _bx)
-			return _bw.Position.Y + (_bx and _e:GetGuiInset().Y or 0)
+		function U.pointerY(input, withInset)
+			return input.Position.Y + (withInset and GuiService:GetGuiInset().Y or 0)
 		end
 
-		function _r.hasIcon(_by)
-			return _by ~= nil and _by ~= 0 and _by ~= "0" and _by ~= ""
+		function U.hasIcon(id)
+			return id ~= nil and id ~= 0 and id ~= "0" and id ~= ""
 		end
 
-		function _r.assetUrl(_bz)
-			if type(_bz) == "string" and _bz:find("://", 1, true) then return _bz end
-			return "rbxassetid://" .. tostring(_bz)
+		function U.assetUrl(id)
+			if type(id) == "string" and id:find("://", 1, true) then return id end
+			return "rbxassetid://" .. tostring(id)
 		end
 
-		
-		function _r.run(_bA, ...)
-			if type(_bA) ~= "function" then return end
-			local _bB = table.pack(...)
+		-- runs a callback on its own thread so an error in it can't break the UI
+		function U.run(callback, ...)
+			if type(callback) ~= "function" then return end
+			local args = table.pack(...)
 			task.spawn(function()
-				local _bC, _bD = pcall(_bA, table.unpack(_bB, 1, _bB.n))
-				if not _bC then warn("[Library] " .. tostring(_bD)) end
+				local ok, err = pcall(callback, table.unpack(args, 1, args.n))
+				if not ok then warn("[Library] " .. tostring(err)) end
 			end)
 		end
 
-		function _r.randomName(_bE)
-			local _bF = {}
-			for _bG = 1, _bE do
-				local _bH = _A:NextInteger(1, #_z)
-				_bF[_bG] = _z:sub(_bH, _bH)
+		function U.randomName(length)
+			local out = {}
+			for i = 1, length do
+				local n = rng:NextInteger(1, #CHARS)
+				out[i] = CHARS:sub(n, n)
 			end
-			return table.concat(_bF)
+			return table.concat(out)
 		end
 
-		
-		function _r.parentGui(_bI)
-			local _bJ = {}
+		-- hidden UI container > CoreGui > PlayerGui
+		function U.parentGui(target)
+			local places = {}
 			if gethui then
-				local _bK, _bL = pcall(gethui)
-				if _bK and _bL then _bJ[#_bJ + 1] = _bL end
+				local ok, container = pcall(gethui)
+				if ok and container then places[#places + 1] = container end
 			end
-			local _bM, _bN = pcall(function() return game:GetService("CoreGui") end)
-			if _bM and _bN then _bJ[#_bJ + 1] = _bN end
-			local _bO = _a.LocalPlayer
-			local _bP = _bO and _bO:FindFirstChildOfClass("PlayerGui")
-			if _bP then _bJ[#_bJ + 1] = _bP end
-			for _bQ, _bR in ipairs(_bJ) do
-				local _bS = pcall(function() _bI.Parent = _bR end)
-				if _bS and _bI.Parent == _bR then return end
+			local okCore, coreGui = pcall(function() return game:GetService("CoreGui") end)
+			if okCore and coreGui then places[#places + 1] = coreGui end
+			local localPlayer = Players.LocalPlayer
+			local playerGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+			if playerGui then places[#places + 1] = playerGui end
+			for _, place in ipairs(places) do
+				local ok = pcall(function() target.Parent = place end)
+				if ok and target.Parent == place then return end
 			end
 		end
 
-		
-		function _r.gui()
-			if _y and _y.Parent then return _y end
-			_y = _r.make("ScreenGui", {
-				Name = _r.randomName(20),
+		-- the one ScreenGui everything lives in
+		function U.gui()
+			if gui and gui.Parent then return gui end
+			gui = U.make("ScreenGui", {
+				Name = U.randomName(20),
 				ResetOnSpawn = false,
 				IgnoreGuiInset = true,
 				DisplayOrder = 2147483000,
 				ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 			}, nil)
-			_r.parentGui(_y)
-			return _y
+			U.parentGui(gui)
+			return gui
 		end
 
-		function _r.destroyGui()
-			if _y then _y:Destroy() end
-			_y = nil
+		function U.destroyGui()
+			if gui then gui:Destroy() end
+			gui = nil
 		end
 
-		function _r.viewport()
-			if _y and _y.AbsoluteSize.X > 1 and _y.AbsoluteSize.Y > 1 then return _y.AbsoluteSize end
+		function U.viewport()
+			if gui and gui.AbsoluteSize.X > 1 and gui.AbsoluteSize.Y > 1 then return gui.AbsoluteSize end
 			return workspace.CurrentCamera.ViewportSize
 		end
 
-		
-		function _r.decimalsOf(_bT)
-			local _bU = string.format("%.8f", _bT)
-			_bU = _bU:gsub("0+$", "")
-			local _bV = _bU:match("%.(%d*)$")
-			return _bV and #_bV or 0
+		-- how many decimals a step like 0.01 has
+		function U.decimalsOf(step)
+			local text = string.format("%.8f", step)
+			text = text:gsub("0+$", "")
+			local decimals = text:match("%.(%d*)$")
+			return decimals and #decimals or 0
 		end
 
-		function _r.rgbOf(_bW)
-			return math.floor(_bW.R * 255 + 0.5), math.floor(_bW.G * 255 + 0.5), math.floor(_bW.B * 255 + 0.5)
+		function U.rgbOf(color)
+			return math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5)
 		end
 
-		function _r.copyList(_bX)
-			local _bY = {}
-			for _bZ, _ca in ipairs(_bX) do _bY[_bZ] = _ca end
-			return _bY
+		function U.copyList(list)
+			local out = {}
+			for index, value in ipairs(list) do out[index] = value end
+			return out
 		end
 	end
 
-	
-	
-	
-	
+	----------------------------------------------------------------
+	-- Storage: RuinWare/<Script-Name>/  with  Settings.json, a Configs folder (one file per configuration)
+	-- and an Extras folder (last session, window position, mobile button positions)
+	----------------------------------------------------------------
 	do
-		local _cb = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
-		local _cc = type(makefolder) == "function" and type(isfolder) == "function"
-		local _cd = {}  
+		local canFiles = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+		local canFolders = type(makefolder) == "function" and type(isfolder) == "function"
+		local memory = {}  -- no file access here: remembered until the game closes
 		pcall(function()
 			if getgenv then
-				local _ce = getgenv()
-				_ce.__RuinWareMemory = _ce.__RuinWareMemory or {}
-				_cd = _ce.__RuinWareMemory
+				local env = getgenv()
+				env.__RuinWareMemory = env.__RuinWareMemory or {}
+				memory = env.__RuinWareMemory
 			end
 		end)
-		local _cf = {}   
+		local known = {}   -- every path written this session (so Configs can be listed even without listfiles)
 
-		_u.ROOT = "RuinWare"
+		S.ROOT = "RuinWare"
 
-		
-		function _u.slug(_cg)
-			local _ch = tostring(_cg or "")
-			_ch = _ch:gsub("^%s+", ""):gsub("%s+$", "")
-			_ch = _ch:gsub("%s+", "-")
-			_ch = _ch:gsub('[\\/:*?"<>|%c]', "_")
-			if _ch == "" then _ch = "Unnamed" end
-			return _ch
+		-- "My Script" -> "My-Script"
+		function S.slug(name)
+			local text = tostring(name or "")
+			text = text:gsub("^%s+", ""):gsub("%s+$", "")
+			text = text:gsub("%s+", "-")
+			text = text:gsub('[\\/:*?"<>|%c]', "_")
+			if text == "" then text = "Unnamed" end
+			return text
 		end
 
-		
-		function _u.display(_ci)
-			return (tostring(_ci):gsub("%-", " "))
+		-- "My-Config" -> "My Config"
+		function S.display(slug)
+			return (tostring(slug):gsub("%-", " "))
 		end
 
-		function _u.paths(_cj)
-			local _ck = _u.ROOT .. "/" .. _u.slug(_cj)
+		function S.paths(scriptName)
+			local base = S.ROOT .. "/" .. S.slug(scriptName)
 			return {
-				base = _ck,
-				configs = _ck .. "/Configs",
-				extras = _ck .. "/Extras",
-				settings = _ck .. "/Settings.json",
+				base = base,
+				configs = base .. "/Configs",
+				extras = base .. "/Extras",
+				settings = base .. "/Settings.json",
 			}
 		end
 
-		function _u.ensure(_cl)
-			if not _cc then return end
-			for _cm, _cn in ipairs({ _u.ROOT, _cl.base, _cl.configs, _cl.extras }) do
+		function S.ensure(paths)
+			if not canFolders then return end
+			for _, folder in ipairs({ S.ROOT, paths.base, paths.configs, paths.extras }) do
 				pcall(function()
-					if not isfolder(_cn) then makefolder(_cn) end
+					if not isfolder(folder) then makefolder(folder) end
 				end)
 			end
 		end
 
-		function _u.read(_co)
-			local _cp, _cq = pcall(function()
-				if _cb then
-					if not isfile(_co) then return nil end
-					return _f:JSONDecode(readfile(_co))
+		function S.read(path)
+			local ok, data = pcall(function()
+				if canFiles then
+					if not isfile(path) then return nil end
+					return HttpService:JSONDecode(readfile(path))
 				end
-				if _cd[_co] then return _f:JSONDecode(_cd[_co]) end
+				if memory[path] then return HttpService:JSONDecode(memory[path]) end
 				return nil
 			end)
-			if _cp and type(_cq) == "table" then return _cq end
+			if ok and type(data) == "table" then return data end
 			return {}
 		end
 
-		function _u.write(_cr, _cs)
-			local _ct, _cu = pcall(function() return _f:JSONEncode(_cs) end)
-			if not _ct then return false end
-			_cf[_cr] = true
-			if _cb then
-				return (pcall(writefile, _cr, _cu))
+		function S.write(path, data)
+			local ok, text = pcall(function() return HttpService:JSONEncode(data) end)
+			if not ok then return false end
+			known[path] = true
+			if canFiles then
+				return (pcall(writefile, path, text))
 			end
-			_cd[_cr] = _cu
+			memory[path] = text
 			return true
 		end
 
-		function _u.delete(_cv)
-			_cf[_cv] = nil
-			_cd[_cv] = nil
-			if _cb and type(delfile) == "function" then
-				return (pcall(delfile, _cv))
+		function S.delete(path)
+			known[path] = nil
+			memory[path] = nil
+			if canFiles and type(delfile) == "function" then
+				return (pcall(delfile, path))
 			end
 			return true
 		end
 
-		function _u.configPath(_cw, _cx)
-			return _cw.configs .. "/" .. _u.slug(_cx) .. ".json"
+		function S.configPath(paths, name)
+			return paths.configs .. "/" .. S.slug(name) .. ".json"
 		end
 
-		
-		
-		function _u.configs(_cy)
-			local _cz = {}
-			local _cA = _cy.configs .. "/"
-			local function _cB(_cC)
-				local _cD = tostring(_cC):match("([^/\\]+)$")
-				if not _cD then return end
-				local _cE = _cD:gsub("%.[^%.]*$", "")
-				if _cE == "" then return end
-				_cz[_u.display(_cE)] = _cC
+		-- display name -> file path, for every file in the Configs folder.
+		-- A file put there by hand shows up too: "-" becomes a space and the extension is dropped.
+		function S.configs(paths)
+			local found = {}
+			local prefix = paths.configs .. "/"
+			local function add(path)
+				local file = tostring(path):match("([^/\\]+)$")
+				if not file then return end
+				local base = file:gsub("%.[^%.]*$", "")
+				if base == "" then return end
+				found[S.display(base)] = path
 			end
-			if _cb and type(listfiles) == "function" then
-				local _cF, _cG = pcall(listfiles, _cy.configs)
-				if _cF and type(_cG) == "table" then
-					for _cH, _cI in ipairs(_cG) do
-						local _cJ = false
+			if canFiles and type(listfiles) == "function" then
+				local ok, files = pcall(listfiles, paths.configs)
+				if ok and type(files) == "table" then
+					for _, path in ipairs(files) do
+						local isDir = false
 						if type(isfolder) == "function" then
-							local _cK, _cL = pcall(isfolder, _cI)
-							_cJ = _cK and _cL == true
+							local okDir, result = pcall(isfolder, path)
+							isDir = okDir and result == true
 						end
-						if not _cJ then _cB(_cI) end
+						if not isDir then add(path) end
 					end
 				end
 			end
-			for _cM in pairs(_cf) do
-				if _cM:sub(1, #_cA) == _cA then _cB(_cM) end
+			for path in pairs(known) do
+				if path:sub(1, #prefix) == prefix then add(path) end
 			end
-			for _cN in pairs(_cd) do
-				if _cN:sub(1, #_cA) == _cA then _cB(_cN) end
+			for path in pairs(memory) do
+				if path:sub(1, #prefix) == prefix then add(path) end
 			end
-			return _cz
+			return found
 		end
 	end
 
-	
-	
-	
+	----------------------------------------------------------------
+	-- Keys: bound keys, and "press a key" capture
+	----------------------------------------------------------------
 	do
-		_t.list = {}       
-		_t.capturing = nil 
+		K.list = {}       -- elements that have a key
+		K.capturing = nil -- when set, the next key press goes to this function
 
-		local _cO = {
+		local NAMES = {
 			One = "1", Two = "2", Three = "3", Four = "4", Five = "5",
 			Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0",
 			Return = "Enter", Backquote = "`", Minus = "-", Equals = "=",
@@ -431,793 +483,793 @@ local _AS = (function()
 			Comma = ",", Period = ".", Slash = "/", BackSlash = "\\",
 		}
 
-		
-		function _t.label(_cP)
-			if not _cP then return "None" end
-			local _cQ = _cP.Name
-			if _cO[_cQ] then return _cO[_cQ] end
-			return (_cQ:gsub("(%l)(%u)", "%1 %2"))
+		-- Q, E, Left Shift, Caps Lock ...
+		function K.label(keyCode)
+			if not keyCode then return "None" end
+			local name = keyCode.Name
+			if NAMES[name] then return NAMES[name] end
+			return (name:gsub("(%l)(%u)", "%1 %2"))
 		end
 
-		function _t.add(_cR)
-			if not table.find(_t.list, _cR) then _t.list[#_t.list + 1] = _cR end
+		function K.add(element)
+			if not table.find(K.list, element) then K.list[#K.list + 1] = element end
 		end
 
-		function _t.remove(_cS)
-			local _cT = table.find(_t.list, _cS)
-			if _cT then table.remove(_t.list, _cT) end
+		function K.remove(element)
+			local index = table.find(K.list, element)
+			if index then table.remove(K.list, index) end
 		end
 
-		
-		function _t.capture(_cU, _cV)
-			if _t.capturing and _t.cancel then _t.cancel() end
-			_t.capturing = _cU
-			_t.cancel = _cV
+		-- cancel runs if the capture is replaced or abandoned
+		function K.capture(callback, cancel)
+			if K.capturing and K.cancel then K.cancel() end
+			K.capturing = callback
+			K.cancel = cancel
 		end
 
-		function _t.began(_cW)
-			if _cW.UserInputType ~= Enum.UserInputType.Keyboard then return end
-			if _t.capturing then
-				local _cX = _t.capturing
-				_t.capturing = nil
-				_t.cancel = nil
-				_cX(_cW.KeyCode)
+		function K.began(input)
+			if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+			if K.capturing then
+				local callback = K.capturing
+				K.capturing = nil
+				K.cancel = nil
+				callback(input.KeyCode)
 				return
 			end
-			if _d:GetFocusedTextBox() then return end
-			for _cY, _cZ in ipairs(table.clone(_t.list)) do
-				if _cZ._key == _cW.KeyCode then
-					local _da, _db = pcall(_cZ._onKey, _cZ)
-					if not _da then warn("[Library] " .. tostring(_db)) end
+			if UserInputService:GetFocusedTextBox() then return end
+			for _, element in ipairs(table.clone(K.list)) do
+				if element._key == input.KeyCode then
+					local ok, err = pcall(element._onKey, element)
+					if not ok then warn("[Library] " .. tostring(err)) end
 				end
 			end
 		end
 	end
 
-	
-	
-	
+	----------------------------------------------------------------
+	-- Dragging: one thing at a time (window bar, resize, slider, color picker)
+	----------------------------------------------------------------
 	do
-		_s.state = nil
+		D.state = nil
 
-		function _s.finish(_dc)
-			if _s.state ~= _dc then return end
-			_s.state = nil
-			if _dc.connection then _dc.connection:Disconnect() end
-			if _dc.scroller then _dc.scroller.ScrollingEnabled = true end
-			if _dc.onEnd then _dc.onEnd() end
+		function D.finish(state)
+			if D.state ~= state then return end
+			D.state = nil
+			if state.connection then state.connection:Disconnect() end
+			if state.scroller then state.scroller.ScrollingEnabled = true end
+			if state.onEnd then state.onEnd() end
 		end
 
-		
-		function _s.begin(_dd, _de, _df, _dg)
-			if _s.state then return false end
-			local _dh = { input = _dd, onMove = _de, onEnd = _df, scroller = _dg }
-			_s.state = _dh
-			if _dg then _dg.ScrollingEnabled = false end
-			_dh.connection = _dd.Changed:Connect(function()
-				local _di = _dd.UserInputState
-				if _di == Enum.UserInputState.End or _di == Enum.UserInputState.Cancel then _s.finish(_dh) end
+		-- scroller: a ScrollingFrame to freeze while dragging (otherwise a moving finger gets taken over by the scrolling)
+		function D.begin(input, onMove, onEnd, scroller)
+			if D.state then return false end
+			local state = { input = input, onMove = onMove, onEnd = onEnd, scroller = scroller }
+			D.state = state
+			if scroller then scroller.ScrollingEnabled = false end
+			state.connection = input.Changed:Connect(function()
+				local s = input.UserInputState
+				if s == Enum.UserInputState.End or s == Enum.UserInputState.Cancel then D.finish(state) end
 			end)
 			return true
 		end
 
-		function _s.changed(_dj)
-			local _dk = _s.state
-			if not _dk then return end
-			if _dj.UserInputType ~= Enum.UserInputType.MouseMovement and _dj ~= _dk.input then return end
-			_dk.onMove(_dj)
+		function D.changed(input)
+			local state = D.state
+			if not state then return end
+			if input.UserInputType ~= Enum.UserInputType.MouseMovement and input ~= state.input then return end
+			state.onMove(input)
 		end
 
-		function _s.ended(_dl)
-			local _dm = _s.state
-			if not _dm then return end
-			local _dn = _dl == _dm.input
-				or (_dm.input.UserInputType == Enum.UserInputType.MouseButton1
-					and _dl.UserInputType == Enum.UserInputType.MouseButton1)
-			if _dn then _s.finish(_dm) end
+		function D.ended(input)
+			local state = D.state
+			if not state then return end
+			local same = input == state.input
+				or (state.input.UserInputType == Enum.UserInputType.MouseButton1
+					and input.UserInputType == Enum.UserInputType.MouseButton1)
+			if same then D.finish(state) end
 		end
 	end
 
-	local _do = false
-	local _dp = {}
+	local initialized = false
+	local connections = {}
 
-	local function _dq()
-		if _do then return end
-		_do = true
-		_r.gui()
-		_dp[#_dp + 1] = _d.InputChanged:Connect(_s.changed)
-		_dp[#_dp + 1] = _d.InputEnded:Connect(_s.ended)
-		_dp[#_dp + 1] = _d.InputBegan:Connect(_t.began)
+	local function ensureInit()
+		if initialized then return end
+		initialized = true
+		U.gui()
+		connections[#connections + 1] = UserInputService.InputChanged:Connect(D.changed)
+		connections[#connections + 1] = UserInputService.InputEnded:Connect(D.ended)
+		connections[#connections + 1] = UserInputService.InputBegan:Connect(K.began)
 	end
 
-	
-	
-	
+	----------------------------------------------------------------
+	-- Notifications (bottom right, click to dismiss) and toasts (a pill from the top)
+	----------------------------------------------------------------
 	do
-		local _dr, _ds = nil, nil
-		local _dt = {}
-		local _du = 0
+		local stack, toastStack = nil, nil
+		local active = {}
+		local counter = 0
 
-		local function _dv(...)
-			local _dw = 0
-			for _dx, _dy in ipairs({ ... }) do _dw += #tostring(_dy or "") end
-			return math.clamp(3 + _dw / 25, 3, 9)
+		local function autoDuration(...)
+			local length = 0
+			for _, text in ipairs({ ... }) do length += #tostring(text or "") end
+			return math.clamp(3 + length / 25, 3, 9)
 		end
 
-		local function _dz()
-			if _dr and _dr.Parent then return _dr end
-			_dr = _r.make("Frame", {
+		local function getStack()
+			if stack and stack.Parent then return stack end
+			stack = U.make("Frame", {
 				Name = "Notifications",
 				AnchorPoint = Vector2.new(1, 1),
 				Position = UDim2.new(1, -14, 1, -14),
 				Size = UDim2.new(0, 290, 1, -28),
 				BackgroundTransparency = 1,
-			}, _r.gui())
-			_r.make("UIListLayout", {
+			}, U.gui())
+			U.make("UIListLayout", {
 				VerticalAlignment = Enum.VerticalAlignment.Bottom,
 				HorizontalAlignment = Enum.HorizontalAlignment.Right,
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				Padding = UDim.new(0, 8),
-			}, _dr)
-			return _dr
+			}, stack)
+			return stack
 		end
 
-		local function _dA()
-			if _ds and _ds.Parent then return _ds end
-			_ds = _r.make("Frame", {
+		local function getToastStack()
+			if toastStack and toastStack.Parent then return toastStack end
+			toastStack = U.make("Frame", {
 				Name = "Toasts",
 				AnchorPoint = Vector2.new(0.5, 0),
 				Position = UDim2.new(0.5, 0, 0, 14),
 				Size = UDim2.new(0, 360, 1, -28),
 				BackgroundTransparency = 1,
-			}, _r.gui())
-			_r.make("UIListLayout", {
+			}, U.gui())
+			U.make("UIListLayout", {
 				VerticalAlignment = Enum.VerticalAlignment.Top,
 				HorizontalAlignment = Enum.HorizontalAlignment.Center,
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				Padding = UDim.new(0, 8),
-			}, _ds)
-			return _ds
+			}, toastStack)
+			return toastStack
 		end
 
-		
-		
-		local function _dB(_dC, _dD, _dE, _dF, _dG, _dH)
-			if not _dC.Parent then return end
-			local _dI = _dC.AbsoluteSize.Y
-			_dC.AutomaticSize = Enum.AutomaticSize.None
-			_dC.Size = UDim2.new(1, 0, 0, _dI)
-			_r.tween(_dD, 0.3, { Position = UDim2.new(_dD.Position.X.Scale, _dF, 0, _dG) }, "exit")
-			_r.tween(_dE, 0.28, { GroupTransparency = 1 }, "fade")
-			if _dH then _r.tween(_dH, 0.28, { Transparency = 1 }, "fade") end
+		-- slides the card out while it fades, then closes the gap it leaves
+		-- (mover slides, fader fades, rim is the outline that fades with it)
+		local function retire(wrapper, mover, fader, offX, offY, rim)
+			if not wrapper.Parent then return end
+			local height = wrapper.AbsoluteSize.Y
+			wrapper.AutomaticSize = Enum.AutomaticSize.None
+			wrapper.Size = UDim2.new(1, 0, 0, height)
+			U.tween(mover, 0.3, { Position = UDim2.new(mover.Position.X.Scale, offX, 0, offY) }, "exit")
+			U.tween(fader, 0.28, { GroupTransparency = 1 }, "fade")
+			if rim then U.tween(rim, 0.28, { Transparency = 1 }, "fade") end
 			task.delay(0.42, function()
-				if not _dC.Parent then return end
-				_r.tween(_dC, 0.25, { Size = UDim2.new(1, 0, 0, 0) }, "morph")
-				task.delay(0.36, function() _dC:Destroy() end)
+				if not wrapper.Parent then return end
+				U.tween(wrapper, 0.25, { Size = UDim2.new(1, 0, 0, 0) }, "morph")
+				task.delay(0.36, function() wrapper:Destroy() end)
 			end)
 		end
 
-		_v.enabled = true
+		N.enabled = true
 
-		function _v.notify(_dJ)
-			if _v.enabled == false then return end
-			_dJ = _dJ or {}
-			local _dK = _dz()
-			_du += 1
+		function N.notify(props)
+			if N.enabled == false then return end
+			props = props or {}
+			local list = getStack()
+			counter += 1
 
-			
-			while #_dt >= 6 do
-				local _dL = table.remove(_dt, 1)
-				_dL.finish(false)
+			-- the stack holds six: the oldest leaves early
+			while #active >= 6 do
+				local oldest = table.remove(active, 1)
+				oldest.finish(false)
 			end
 
-			local _dM = _r.make("Frame", {
+			local wrapper = U.make("Frame", {
 				Name = "Wrapper",
-				LayoutOrder = _du,
+				LayoutOrder = counter,
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
-			}, _dK)
-			local _dN = _r.make("CanvasGroup", {
+			}, list)
+			local card = U.make("CanvasGroup", {
 				Name = "Card",
 				Position = UDim2.new(0, 330, 0, 0),
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
-				BackgroundColor3 = _q.card,
-				BackgroundTransparency = _q.alpha,
+				BackgroundColor3 = T.card,
+				BackgroundTransparency = T.alpha,
 				GroupTransparency = 1,
-			}, _dM)
-			_r.corner(_dN, 10)
-			local _dO = _r.rim(_dN, 0.8, 0.94)
-			_dO.Transparency = 1
-			_r.make("UIPadding", {
+			}, wrapper)
+			U.corner(card, 10)
+			local rim = U.rim(card, 0.8, 0.94)
+			rim.Transparency = 1
+			U.make("UIPadding", {
 				PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12),
 				PaddingTop = UDim.new(0, 11), PaddingBottom = UDim.new(0, 10),
-			}, _dN)
-			_r.make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, _dN)
+			}, card)
+			U.make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
 
-			local _dP = _r.make("Frame", {
+			local head = U.make("Frame", {
 				LayoutOrder = 1,
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
-			}, _dN)
-			local _dQ = 0
-			if _r.hasIcon(_dJ.icon) then
-				_r.make("ImageLabel", {
+			}, card)
+			local titleX = 0
+			if U.hasIcon(props.icon) then
+				U.make("ImageLabel", {
 					Position = UDim2.fromOffset(0, 0),
 					Size = UDim2.fromOffset(18, 18),
 					BackgroundTransparency = 1,
-					Image = _r.assetUrl(_dJ.icon),
+					Image = U.assetUrl(props.icon),
 					ScaleType = Enum.ScaleType.Fit,
-				}, _dP)
-				_dQ = 26
+				}, head)
+				titleX = 26
 			end
-			_r.label(_dP, {
-				Position = UDim2.fromOffset(_dQ, 0),
-				Size = UDim2.new(1, -_dQ, 0, 0),
+			U.label(head, {
+				Position = UDim2.fromOffset(titleX, 0),
+				Size = UDim2.new(1, -titleX, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
-				Text = tostring(_dJ.title or "Notification"),
+				Text = tostring(props.title or "Notification"),
 				TextSize = 13,
 				Font = Enum.Font.GothamBold,
 				TextWrapped = true,
 				TextTruncate = Enum.TextTruncate.None,
 			})
-			if _dJ.content and tostring(_dJ.content) ~= "" then
-				_r.label(_dN, {
+			if props.content and tostring(props.content) ~= "" then
+				U.label(card, {
 					LayoutOrder = 2,
 					Size = UDim2.new(1, 0, 0, 0),
 					AutomaticSize = Enum.AutomaticSize.Y,
-					Text = tostring(_dJ.content),
+					Text = tostring(props.content),
 					TextSize = 12,
-					TextColor3 = _q.sub,
+					TextColor3 = T.sub,
 					TextWrapped = true,
 					TextTruncate = Enum.TextTruncate.None,
 				})
 			end
-			local _dR = _r.make("Frame", {
+			local track = U.make("Frame", {
 				LayoutOrder = 3,
 				Size = UDim2.new(1, 0, 0, 2),
-				BackgroundColor3 = _q.off,
+				BackgroundColor3 = T.off,
 				BorderSizePixel = 0,
-			}, _dN)
-			_r.corner(_dR, 1)
-			local _dS = _r.make("Frame", {
+			}, card)
+			U.corner(track, 1)
+			local fill = U.make("Frame", {
 				Size = UDim2.fromScale(1, 1),
-				BackgroundColor3 = _q.green,
+				BackgroundColor3 = T.green,
 				BorderSizePixel = 0,
-			}, _dR)
-			_r.corner(_dS, 1)
+			}, track)
+			U.corner(fill, 1)
 
-			_r.tween(_dN, 0.45, { Position = UDim2.new(0, 0, 0, 0) }, "settle")
-			_r.tween(_dN, 0.4, { GroupTransparency = 0 }, "fade")
-			_r.tween(_dO, 0.4, { Transparency = 0 }, "fade")
-			
-			local _dT = _r.button(_dM, { Name = "Hit", Size = UDim2.fromScale(1, 1), ZIndex = 5 })
+			U.tween(card, 0.45, { Position = UDim2.new(0, 0, 0, 0) }, "settle")
+			U.tween(card, 0.4, { GroupTransparency = 0 }, "fade")
+			U.tween(rim, 0.4, { Transparency = 0 }, "fade")
+			-- hovering and tapping are caught by a button laid over the card
+			local hit = U.button(wrapper, { Name = "Hit", Size = UDim2.fromScale(1, 1), ZIndex = 5 })
 
-			local _dU = {}
-			local _dV = false
-			local _dW = false
-			function _dU.finish(_dX)
-				if _dV then return end
-				_dV = true
-				local _dY = table.find(_dt, _dU)
-				if _dY then table.remove(_dt, _dY) end
-				if _dX then
-					_dM:Destroy()
+			local entry = {}
+			local done = false
+			local paused = false
+			function entry.finish(instant)
+				if done then return end
+				done = true
+				local index = table.find(active, entry)
+				if index then table.remove(active, index) end
+				if instant then
+					wrapper:Destroy()
 				else
-					_dB(_dM, _dN, _dN, 330, 0, _dO)
+					retire(wrapper, card, card, 330, 0, rim)
 				end
 			end
-			_dt[#_dt + 1] = _dU
+			active[#active + 1] = entry
 
-			_dT.MouseEnter:Connect(function() _dW = true end)
-			_dT.MouseLeave:Connect(function() _dW = false end)
-			_dT.Activated:Connect(function() _dU.finish(false) end) 
+			hit.MouseEnter:Connect(function() paused = true end)
+			hit.MouseLeave:Connect(function() paused = false end)
+			hit.Activated:Connect(function() entry.finish(false) end) -- tapping leaves the same way as running out
 
-			local _dZ = tonumber(_dJ.duration) or _dv(_dJ.title, _dJ.content)
+			local duration = tonumber(props.duration) or autoDuration(props.title, props.content)
 			task.spawn(function()
-				local _ea = _dZ
-				while _ea > 0 and not _dV do
-					local _eb = task.wait()
-					if not _dW then
-						_ea -= _eb
-						if _dS.Parent then _dS.Size = UDim2.fromScale(math.max(_ea, 0) / _dZ, 1) end
+				local remaining = duration
+				while remaining > 0 and not done do
+					local dt = task.wait()
+					if not paused then
+						remaining -= dt
+						if fill.Parent then fill.Size = UDim2.fromScale(math.max(remaining, 0) / duration, 1) end
 					end
 				end
-				_dU.finish(false)
+				entry.finish(false)
 			end)
 		end
 
-		function _v.toast(_ec)
-			_ec = _ec or {}
-			local _ed = _dA()
-			_du += 1
+		function N.toast(props)
+			props = props or {}
+			local list = getToastStack()
+			counter += 1
 
-			local _ee = _r.make("Frame", {
+			local wrapper = U.make("Frame", {
 				Name = "Wrapper",
-				LayoutOrder = -_du, 
+				LayoutOrder = -counter, -- newest on top
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
-			}, _ed)
-			
-			local _ef = _r.make("Frame", {
+			}, list)
+			-- holder moves, pill fades, and a button over it takes the tap
+			local holder = U.make("Frame", {
 				Name = "Toast",
 				AnchorPoint = Vector2.new(0.5, 0),
 				Position = UDim2.new(0.5, 0, 0, -90),
 				Size = UDim2.fromOffset(0, 0),
 				AutomaticSize = Enum.AutomaticSize.XY,
 				BackgroundTransparency = 1,
-			}, _ee)
-			local _eg = _r.make("CanvasGroup", {
+			}, wrapper)
+			local pill = U.make("CanvasGroup", {
 				Name = "Pill",
 				Size = UDim2.fromOffset(0, 0),
 				AutomaticSize = Enum.AutomaticSize.XY,
-				BackgroundColor3 = _q.card,
-				BackgroundTransparency = _q.alpha,
+				BackgroundColor3 = T.card,
+				BackgroundTransparency = T.alpha,
 				GroupTransparency = 1,
-			}, _ef)
-			_r.corner(_eg, 22)
-			local _eh = _r.rim(_eg, 0.8, 0.94)
-			_eh.Transparency = 1
-			_r.make("UIPadding", {
+			}, holder)
+			U.corner(pill, 22)
+			local rim = U.rim(pill, 0.8, 0.94)
+			rim.Transparency = 1
+			U.make("UIPadding", {
 				PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 18),
 				PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 9),
-			}, _eg)
-			_r.make("UIListLayout", {
+			}, pill)
+			U.make("UIListLayout", {
 				FillDirection = Enum.FillDirection.Horizontal,
 				VerticalAlignment = Enum.VerticalAlignment.Center,
 				Padding = UDim.new(0, 10),
 				SortOrder = Enum.SortOrder.LayoutOrder,
-			}, _eg)
-			_r.make("UISizeConstraint", { MaxSize = Vector2.new(340, 200) }, _eg)
+			}, pill)
+			U.make("UISizeConstraint", { MaxSize = Vector2.new(340, 200) }, pill)
 
-			if tonumber(_ec.avatar) then
-				local _ei = _r.make("ImageLabel", {
+			if tonumber(props.avatar) then
+				local avatar = U.make("ImageLabel", {
 					LayoutOrder = 1,
 					Size = UDim2.fromOffset(26, 26),
-					BackgroundColor3 = _q.chip,
-					Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=100&h=100", _ec.avatar),
-				}, _eg)
-				_r.corner(_ei, 13)
-			elseif _r.hasIcon(_ec.icon) then
-				_r.make("ImageLabel", {
+					BackgroundColor3 = T.chip,
+					Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=100&h=100", props.avatar),
+				}, pill)
+				U.corner(avatar, 13)
+			elseif U.hasIcon(props.icon) then
+				U.make("ImageLabel", {
 					LayoutOrder = 1,
 					Size = UDim2.fromOffset(22, 22),
 					BackgroundTransparency = 1,
-					Image = _r.assetUrl(_ec.icon),
+					Image = U.assetUrl(props.icon),
 					ScaleType = Enum.ScaleType.Fit,
-				}, _eg)
+				}, pill)
 			end
 
-			local _ej = _r.make("Frame", {
+			local texts = U.make("Frame", {
 				LayoutOrder = 2,
 				Size = UDim2.fromOffset(0, 0),
 				AutomaticSize = Enum.AutomaticSize.XY,
 				BackgroundTransparency = 1,
-			}, _eg)
-			_r.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 1) }, _ej)
-			_r.label(_ej, {
+			}, pill)
+			U.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 1) }, texts)
+			U.label(texts, {
 				LayoutOrder = 1,
 				Size = UDim2.fromOffset(0, 0),
 				AutomaticSize = Enum.AutomaticSize.XY,
-				Text = tostring(_ec.title or "Toast"),
+				Text = tostring(props.title or "Toast"),
 				TextSize = 13,
 				Font = Enum.Font.GothamBold,
 				TextTruncate = Enum.TextTruncate.None,
 			})
-			if _ec.subtitle and tostring(_ec.subtitle) ~= "" then
-				_r.label(_ej, {
+			if props.subtitle and tostring(props.subtitle) ~= "" then
+				U.label(texts, {
 					LayoutOrder = 2,
 					Size = UDim2.fromOffset(0, 0),
 					AutomaticSize = Enum.AutomaticSize.XY,
-					Text = tostring(_ec.subtitle),
+					Text = tostring(props.subtitle),
 					TextSize = 11,
-					TextColor3 = _q.sub,
+					TextColor3 = T.sub,
 					TextTruncate = Enum.TextTruncate.None,
 				})
 			end
 
-			_r.tween(_ef, 0.5, { Position = UDim2.new(0.5, 0, 0, 0) }, "expo")
-			_r.tween(_eg, 0.4, { GroupTransparency = 0 }, "fade")
-			_r.tween(_eh, 0.4, { Transparency = 0 }, "fade")
-			local _ek = _r.button(_ef, { Name = "Hit", Size = UDim2.fromScale(1, 1), ZIndex = 5 })
+			U.tween(holder, 0.5, { Position = UDim2.new(0.5, 0, 0, 0) }, "expo")
+			U.tween(pill, 0.4, { GroupTransparency = 0 }, "fade")
+			U.tween(rim, 0.4, { Transparency = 0 }, "fade")
+			local hit = U.button(holder, { Name = "Hit", Size = UDim2.fromScale(1, 1), ZIndex = 5 })
 
-			local _el = false
-			local function _em()
-				if _el then return end
-				_el = true
-				_dB(_ee, _ef, _eg, 0, -90, _eh)
+			local done = false
+			local function finish()
+				if done then return end
+				done = true
+				retire(wrapper, holder, pill, 0, -90, rim)
 			end
-			_ek.Activated:Connect(_em) 
-			local _en = tonumber(_ec.duration) or _dv(_ec.title, _ec.subtitle)
-			task.delay(_en, _em)
+			hit.Activated:Connect(finish) -- tap a toast to send it away
+			local duration = tonumber(props.duration) or autoDuration(props.title, props.subtitle)
+			task.delay(duration, finish)
 		end
 	end
 
-	
-	
-	
-	
-	
-	local _jV = (function()
-		local _eo = game:GetService("CollectionService")
-		local _ep = game:GetService("HttpService")
+	----------------------------------------------------------------
+	-- Mobile button: the same MB as the Button / Toggle GUI scripts (same look, shapes, drag bar, resize,
+	-- saved position in MobileButtons_Positions.json, tag DraggableBoxGui so DestroyAllGuis,
+	-- DeleteGuiByFlag and ResetMBPositions work on it)
+	----------------------------------------------------------------
+	local createMobileButton = (function()
+		local CollectionService = game:GetService("CollectionService")
+		local HttpService = game:GetService("HttpService")
 
-		local _eq = 18
-		local _er = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Medium)
-		local _es = Vector2.new(130, 130)
-		local _et = Vector2.new(100, 100)
-		local _eu = Vector2.new(520, 520)
-		local _ev = Vector2.new(0.5, 0.5)
-		local _ew = 0.27
-		local _ex = 40
-		local _ey = Color3.fromRGB(18, 18, 18)
-		local _ez = 0.09
-		local _eA = "rbxassetid://138843696730147"
-		local _eB = Color3.new(1, 1, 1)
-		local _eC = 70
-		local _eD = 0.50
-		local _eE = 0.4
-		local _eF = 6
-		local _eG = 0
-		local _eH = 5
-		local _eI = 9
-		local _eJ = 26
-		local _eK = _et.Y                 
-		local _eL = 0                    
-		local _eM = _eG       
-		local _eN = 10                  
-		local _eO = true                     
-		local _eP = "MobileButtons_Positions.json" 
-		local _eQ = { default = "Square", pill = "Pill", circle = "Circle" } 
-		local _eR = 1                       
+		local TEXT_SIZE = 18
+		local FONT = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Medium)
+		local START_SIZE = Vector2.new(130, 130)
+		local MIN_SIZE = Vector2.new(100, 100)
+		local MAX_SIZE = Vector2.new(520, 520)
+		local SPAWN = Vector2.new(0.5, 0.5)
+		local CORNER = 0.27
+		local MAX_CORNER = 40
+		local BG_COLOR = Color3.fromRGB(18, 18, 18)
+		local BG_TRANSPARENCY = 0.09
+		local GLOW_ASSET = "rbxassetid://138843696730147"
+		local GLOW_COLOR = Color3.new(1, 1, 1)
+		local GLOW_SPREAD = 70
+		local GLOW_BRIGHTNESS = 0.50
+		local GLOW_SLICE = 0.4
+		local SCREEN_MARGIN = 6
+		local TEXT_NUDGE_Y = 0
+		local BAR_DISTANCE = 5
+		local DRAG_FOLLOW_SPEED = 9
+		local RESIZE_FOLLOW_SPEED = 26
+		local PILL_HEIGHT = MIN_SIZE.Y                 -- how tall the pill shape is
+		local PILL_TEXT_NUDGE_Y = 0                    -- text height in the pill shape
+		local CIRCLE_TEXT_NUDGE_Y = TEXT_NUDGE_Y       -- text height in the circle shape
+		local MORPH_FOLLOW_SPEED = 10                  -- lower = slower, smoother shape changes
+		local SAVE_POSITION = true                     -- remember where you left each button (by its FLAG)
+		local SAVE_FILE = "RuinWareMBPos.json" -- must match ResetMBPositions
+		local MODE_NAMES = { default = "Square", pill = "Pill", circle = "Circle" } -- shown when the shape changes
+		local MODE_TEXT_TIME = 1                       -- seconds the shape name stays before fading back to the title
 
-		local _eS = "DraggableBoxGui" 
-		local _eT = _a.LocalPlayer
-		local _eU = _eT:WaitForChild("PlayerGui")
+		local TAG = "DraggableBoxGui" -- must match DestroyAllGuis
+		local player = Players.LocalPlayer
+		local playerGui = player:WaitForChild("PlayerGui")
 
-		local _eV = Color3.new(1, 1, 1)
-		local _eW = _ey:Lerp(_eV, 0.06)
-		local _eX = _ey:Lerp(_eV, 0.12)
-		local _eY = 0.9
-		local _eZ = 0.55
-		local _fa = 0.45
-		local _fb = 0.05
+		local WHITE = Color3.new(1, 1, 1)
+		local BG_HOVER = BG_COLOR:Lerp(WHITE, 0.06)
+		local BG_ON = BG_COLOR:Lerp(WHITE, 0.12)
+		local STROKE_IDLE = 0.9
+		local BAR_IDLE = 0.55
+		local ICON_IDLE = 0.45
+		local TEXT_TRANSPARENCY = 0.05
 
-		
-		local _fc = UDim2.fromOffset(51, 3)
-		local _fd = UDim2.fromOffset(61, 4)
-		local _fe = Vector2.new(72, 22)
-		local _ff = _eH + _fe.Y / 2 
+		-- Drag bar sits outside, below the box
+		local BAR_SIZE = UDim2.fromOffset(51, 3)
+		local BAR_SIZE_ACTIVE = UDim2.fromOffset(61, 4)
+		local BAR_HIT = Vector2.new(72, 22)
+		local BAR_BELOW = BAR_DISTANCE + BAR_HIT.Y / 2 -- how far the bar area reaches below the box
 
-		
-		local _fg = UDim2.fromOffset(3, 36)
-		local _fh = UDim2.fromOffset(4, 46)
-		local _fi = Vector2.new(30, 60)
+		-- Pill shape: a vertical resize bar inside the body (resizes the length only)
+		local PILL_BAR_SIZE = UDim2.fromOffset(3, 36)
+		local PILL_BAR_SIZE_ACTIVE = UDim2.fromOffset(4, 46)
+		local PILL_HIT = Vector2.new(30, 60)
 
-		
-		local _fj = 26
-		local _fk = 7
-		local _fl = 2
-		local _fm = 34
-		local _fn = 0.55
-		local _fo = 14 
+		-- Cycle button (top-left): a circle with two arrows, cycles the shape (default > pill > circle)
+		local CYCLE_BOX = 26
+		local CYCLE_R = 7
+		local CYCLE_THICK = 2
+		local CYCLE_HIT = 34
+		local CYCLE_IDLE = 0.55
+		local CORNER_SPEED = 14 -- how fast the corners ease between shapes
 
-		
-		local _fp = 15          
-		local _fq = 2.5     
-		local _fr = 12      
-		local _fs = math.ceil(_fp + _fq)
+		-- Resize icon: a hollow quarter circle with rounded ends
+		local ICON_R = 15          -- radius of the quarter circle
+		local ICON_THICK = 2.5     -- line thickness
+		local ICON_INSET = 12      -- distance from the box edges
+		local ICON_BOX = math.ceil(ICON_R + ICON_THICK)
 
-		
-		local _ft = [===['";*()^%$+×÷=/€£¥₩`~\|<>{}[]▪︎○●□■♤♡◇♧☆⊙°•¤《》¡¿,.]===]
+		-- Flag rules: no spaces and none of these characters
+		local FLAG_FORBIDDEN = [===['";*()^%$+×÷=/€£¥₩`~\|<>{}[]▪︎○●□■♤♡◇♧☆⊙°•¤《》¡¿,.]===]
 
-		local function _fu(_fv)
-			if type(_fv) ~= "string" or _fv == "" then
+		local function flagProblem(flag)
+			if type(flag) ~= "string" or flag == "" then
 				return "the flag is empty"
 			end
-			if _fv:find("%s") then
+			if flag:find("%s") then
 				return "the flag contains a space"
 			end
-			local _fw = { [160] = true, [0x200B] = true, [0x3000] = true }
-			for _fx, _fy in utf8.codes(_ft) do
-				_fw[_fy] = true
+			local banned = { [160] = true, [0x200B] = true, [0x3000] = true }
+			for _, cp in utf8.codes(FLAG_FORBIDDEN) do
+				banned[cp] = true
 			end
-			for _fz, _fA in utf8.codes(_fv) do
-				if _fw[_fA] then
-					return 'the flag contains a character that is not allowed: "' .. utf8.char(_fA) .. '"'
+			for _, cp in utf8.codes(flag) do
+				if banned[cp] then
+					return 'the flag contains a character that is not allowed: "' .. utf8.char(cp) .. '"'
 				end
 			end
 			return nil
 		end
 
-		
-		local function _fB(_fC)
-			local _fD = { [160] = true, [0x200B] = true, [0x3000] = true }
+		-- Turns any text into a valid flag: spaces and the forbidden characters are dropped
+		local function cleanFlag(raw)
+			local banned = { [160] = true, [0x200B] = true, [0x3000] = true }
 			pcall(function()
-				for _fE, _fF in utf8.codes(_ft) do _fD[_fF] = true end
+				for _, cp in utf8.codes(FLAG_FORBIDDEN) do banned[cp] = true end
 			end)
-			local _fG = {}
-			local _fK = pcall(function()
-				for _fH, _fI in utf8.codes(tostring(_fC)) do
-					local _fJ = utf8.char(_fI)
-					if not _fD[_fI] and not _fJ:find("%s") then _fG[#_fG + 1] = _fJ end
+			local out = {}
+			local ok = pcall(function()
+				for _, cp in utf8.codes(tostring(raw)) do
+					local ch = utf8.char(cp)
+					if not banned[cp] and not ch:find("%s") then out[#out + 1] = ch end
 				end
 			end)
-			local _fL = table.concat(_fG)
-			if not _fK or _fL == "" then return "MB" end
-			return _fL
+			local text = table.concat(out)
+			if not ok or text == "" then return "MB" end
+			return text
 		end
 
-		
-		local function _fM()
-			local _fN, _fO = {}, {}
-			local function _fP(_fQ)
-				if _fQ:IsA("ScreenGui") and not _fO[_fQ] then
-					_fO[_fQ] = true
-					_fN[#_fN + 1] = _fQ
+		-- Every GUI made by these scripts, wherever it lives
+		local function collectGuis()
+			local list, seen = {}, {}
+			local function add(inst)
+				if inst:IsA("ScreenGui") and not seen[inst] then
+					seen[inst] = true
+					list[#list + 1] = inst
 				end
 			end
-			for _fR, _fS in ipairs(_eo:GetTagged(_eS)) do _fP(_fS) end
+			for _, inst in ipairs(CollectionService:GetTagged(TAG)) do add(inst) end
 
-			local function _fT(_fU)
-				if not _fU then return end
-				local _fV, _fW = pcall(function() return _fU:GetChildren() end)
-				if not _fV then return end
-				for _fX, _fY in ipairs(_fW) do
-					if _fY:IsA("ScreenGui") and _fY:GetAttribute(_eS) then _fP(_fY) end
+			local function scan(container)
+				if not container then return end
+				local ok, children = pcall(function() return container:GetChildren() end)
+				if not ok then return end
+				for _, child in ipairs(children) do
+					if child:IsA("ScreenGui") and child:GetAttribute(TAG) then add(child) end
 				end
 			end
-			_fT(_eU)
-			pcall(function() _fT(game:GetService("CoreGui")) end)
-			if gethui then pcall(function() _fT(gethui()) end) end
-			return _fN
+			scan(playerGui)
+			pcall(function() scan(game:GetService("CoreGui")) end)
+			if gethui then pcall(function() scan(gethui()) end) end
+			return list
 		end
 
 
-		
-		local _fZ = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
-		local _ga = _G
+		-- Saved positions: kept in a file by FLAG, so they survive between sessions
+		local canUseFiles = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+		local memoryStore = _G
 		pcall(function()
-			if getgenv then _ga = getgenv() end
+			if getgenv then memoryStore = getgenv() end
 		end)
 
-		local function _gb(_gc)
-			local _gd = _gc or _eP
-			if _fZ then
-				local _gf, _gg = pcall(function()
-					if not isfile(_gd) then return {} end
-					local _ge = _ep:JSONDecode(readfile(_gd))
-					if type(_ge) == "table" and type(_ge.positions) == "table" then
-						return _ge.positions
+		local function loadAllPositions(path)
+			local file = path or SAVE_FILE
+			if canUseFiles then
+				local ok, result = pcall(function()
+					if not isfile(file) then return {} end
+					local data = HttpService:JSONDecode(readfile(file))
+					if type(data) == "table" and type(data.positions) == "table" then
+						return data.positions
 					end
 					return {}
 				end)
-				if _gf and type(_gg) == "table" then return _gg end
+				if ok and type(result) == "table" then return result end
 				return {}
 			end
-			return _ga.MobileButtonPositions or {} 
+			return memoryStore.MobileButtonPositions or {} -- no file access here: remembered until the game closes
 		end
 
-		local function _gh(_gi, _gj)
-			if _fZ then
+		local function saveAllPositions(positions, path)
+			if canUseFiles then
 				pcall(function()
-					writefile(_gj or _eP, _ep:JSONEncode({ version = 1, positions = _gi }))
+					writefile(path or SAVE_FILE, HttpService:JSONEncode({ version = 1, positions = positions }))
 				end)
 			else
-				_ga.MobileButtonPositions = _gi
+				memoryStore.MobileButtonPositions = positions
 			end
 		end
 
-		
-		local _gk = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789*^%/?#$"
-		local _gl = Random.new()
+		-- Random 20-character name, different for every GUI
+		local CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789*^%/?#$"
+		local rng = Random.new()
 
-		local function _gm(_gn)
-			local _go = {}
-			for _gp = 1, _gn do
-				local _gq = _gl:NextInteger(1, #_gk)
-				_go[_gp] = _gk:sub(_gq, _gq)
+		local function randomName(length)
+			local out = {}
+			for i = 1, length do
+				local n = rng:NextInteger(1, #CHARS)
+				out[i] = CHARS:sub(n, n)
 			end
-			return table.concat(_go)
+			return table.concat(out)
 		end
 
-		local function _gr(_gs, _gt, _gu, _gv, _gw)
-			local _gx = _c:Create(
-				_gs,
-				TweenInfo.new(_gt, _gv or Enum.EasingStyle.Quint, _gw or Enum.EasingDirection.Out),
-				_gu
+		local function tween(obj, time, props, style, direction)
+			local t = TweenService:Create(
+				obj,
+				TweenInfo.new(time, style or Enum.EasingStyle.Quint, direction or Enum.EasingDirection.Out),
+				props
 			)
-			_gx:Play()
-			return _gx
+			t:Play()
+			return t
 		end
 
-		local function _gy(_gz, _gA, _gB)
-			local _gC = Instance.new(_gz)
-			for _gD, _gE in pairs(_gA) do
-				_gC[_gD] = _gE
+		local function make(class, props, parent)
+			local inst = Instance.new(class)
+			for key, value in pairs(props) do
+				inst[key] = value
 			end
-			_gC.Parent = _gB
-			return _gC
+			inst.Parent = parent
+			return inst
 		end
 
-		local function _gF(_gG)
-			return _gG.UserInputType == Enum.UserInputType.MouseButton1
-				or _gG.UserInputType == Enum.UserInputType.Touch
+		local function isPress(input)
+			return input.UserInputType == Enum.UserInputType.MouseButton1
+				or input.UserInputType == Enum.UserInputType.Touch
 		end
 
-		local function _gH(_gI)
-			return Vector2.new(_gI.Position.X, _gI.Position.Y)
+		local function p2(input)
+			return Vector2.new(input.Position.X, input.Position.Y)
 		end
 
-		local function _gJ(_gK)
+		local function run(fn)
 			task.spawn(function()
-				local _gL, _gM = pcall(_gK)
-				if not _gL then warn(_gM) end
+				local ok, err = pcall(fn)
+				if not ok then warn(err) end
 			end)
 		end
 
-		
-		local function _gN(_gO)
-			local _gP = {}
+		-- Highest place available: hidden UI container > CoreGui > PlayerGui
+		local function parentGui(gui)
+			local targets = {}
 			if gethui then
-				local _gQ, _gR = pcall(gethui)
-				if _gQ and _gR then _gP[#_gP + 1] = _gR end
+				local ok, container = pcall(gethui)
+				if ok and container then targets[#targets + 1] = container end
 			end
-			local _gS, _gT = pcall(function() return game:GetService("CoreGui") end)
-			if _gS and _gT then _gP[#_gP + 1] = _gT end
-			_gP[#_gP + 1] = _eU
+			local okCore, coreGui = pcall(function() return game:GetService("CoreGui") end)
+			if okCore and coreGui then targets[#targets + 1] = coreGui end
+			targets[#targets + 1] = playerGui
 
-			for _gU, _gV in ipairs(_gP) do
-				local _gW = pcall(function() _gO.Parent = _gV end)
-				if _gW and _gO.Parent == _gV then return end
+			for _, target in ipairs(targets) do
+				local ok = pcall(function() gui.Parent = target end)
+				if ok and gui.Parent == target then return end
 			end
 		end
 
-		local function _gX(_gY)
-			local _gZ = tostring(_gY.text or "Button")
-			local _ha = _gY.kind == "Toggle" and "Toggle" or "Button"
-			local _hb = _fB(_gY.flag or _gZ)
+		local function create(opts)
+			local TEXT = tostring(opts.text or "Button")
+			local kind = opts.kind == "Toggle" and "Toggle" or "Button"
+			local FLAG = cleanFlag(opts.flag or TEXT)
 
-			
-			for _hc, _hd in ipairs(_fM()) do
-				if _hd:GetAttribute("Flag") == _hb then
-					_hd:Destroy()
+			-- One GUI per flag: making it again with the same flag replaces the old one
+			for _, old in ipairs(collectGuis()) do
+				if old:GetAttribute("Flag") == FLAG then
+					old:Destroy()
 				end
 			end
 
-			local _he = _gy("ScreenGui", {
-				Name = _gm(20),
+			local screenGui = make("ScreenGui", {
+				Name = randomName(20),
 				ResetOnSpawn = false,
 				IgnoreGuiInset = true,
-				DisplayOrder = 2147483647, 
+				DisplayOrder = 2147483647, -- above every other GUI
 				OnTopOfCoreBlur = true,
 				ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 			}, nil)
-			_he:SetAttribute(_eS, _ha)
-			_he:SetAttribute("Flag", _hb)
-			_eo:AddTag(_he, _eS)
-			_gN(_he)
+			screenGui:SetAttribute(TAG, kind)
+			screenGui:SetAttribute("Flag", FLAG)
+			CollectionService:AddTag(screenGui, TAG)
+			parentGui(screenGui)
 
-			local function _hf()
-				local _hg = _he.AbsoluteSize
-				if _hg.X < 1 or _hg.Y < 1 then
-					_hg = workspace.CurrentCamera.ViewportSize
+			local function viewport()
+				local size = screenGui.AbsoluteSize
+				if size.X < 1 or size.Y < 1 then
+					size = workspace.CurrentCamera.ViewportSize
 				end
-				return _hg
+				return size
 			end
 
-			
-			local function _hh(_hi)
-				local _hj = _hf()
+			-- Off-screen protection (the drag bar below the box is counted too)
+			local function fitSize(size)
+				local v = viewport()
 				return Vector2.new(
-					math.min(_hi.X, _hj.X - _eF * 2),
-					math.min(_hi.Y, _hj.Y - _eF * 2 - _ff)
+					math.min(size.X, v.X - SCREEN_MARGIN * 2),
+					math.min(size.Y, v.Y - SCREEN_MARGIN * 2 - BAR_BELOW)
 				)
 			end
 
-			local function _hk(_hl, _hm)
-				local _hn = _hf()
-				local _ho = _hm / 2
-				local _hp, _hq = _ho.X + _eF, _ho.Y + _eF
-				local _hr = _hn.X - _ho.X - _eF
-				local _hs = _hn.Y - _ho.Y - _eF - _ff
+			local function clampCenter(center, size)
+				local v = viewport()
+				local half = size / 2
+				local minX, minY = half.X + SCREEN_MARGIN, half.Y + SCREEN_MARGIN
+				local maxX = v.X - half.X - SCREEN_MARGIN
+				local maxY = v.Y - half.Y - SCREEN_MARGIN - BAR_BELOW
 				return Vector2.new(
-					math.clamp(_hl.X, _hp, math.max(_hp, _hr)),
-					math.clamp(_hl.Y, _hq, math.max(_hq, _hs))
+					math.clamp(center.X, minX, math.max(minX, maxX)),
+					math.clamp(center.Y, minY, math.max(minY, maxY))
 				)
 			end
 
-			
-			
-			local function _ht(_hu, _hv)
-				if _hv == "pill" or _hv == "circle" then
-					return math.floor(math.min(_hu.X, _hu.Y) / 2 + 0.5)
+			-- Corner roundness: the default shape scales with the box (never past MAX_CORNER pixels),
+			-- the pill and circle shapes are fully round
+			local function cornerFor(size, forMode)
+				if forMode == "pill" or forMode == "circle" then
+					return math.floor(math.min(size.X, size.Y) / 2 + 0.5)
 				end
-				return math.floor(math.min(_ew * math.min(_hu.X, _hu.Y), _ex) + 0.5)
+				return math.floor(math.min(CORNER * math.min(size.X, size.Y), MAX_CORNER) + 0.5)
 			end
 
-			
-			local _hw = _hh(_es)
-			local _hx = _hf()
-			local _hy = _hk(Vector2.new(_hx.X * _ev.X + (_gY.offset or 0), _hx.Y * _ev.Y + (_gY.offset or 0)), _hw) 
-			local _hz = _hy
-			if _eO then
-				local _hA = _gb(_gY.saveFile)[_hb]
-				if type(_hA) == "table" and type(_hA.x) == "number" and type(_hA.y) == "number" then
-					_hz = _hk(Vector2.new(_hx.X * _hA.x, _hx.Y * _hA.y), _hw)
+			-- Both versions use the same size and the same SPAWN point, so they appear in the exact same spot
+			local startSize = fitSize(START_SIZE)
+			local v0 = viewport()
+			local defaultCenter = clampCenter(Vector2.new(v0.X * SPAWN.X + (opts.offset or 0), v0.Y * SPAWN.Y + (opts.offset or 0)), startSize) -- the starting point
+			local startCenter = defaultCenter
+			if SAVE_POSITION then
+				local saved = loadAllPositions(opts.saveFile)[FLAG]
+				if type(saved) == "table" and type(saved.x) == "number" and type(saved.y) == "number" then
+					startCenter = clampCenter(Vector2.new(v0.X * saved.x, v0.Y * saved.y), startSize)
 				end
 			end
 
-			
-			local _hB = _gy("Frame", {
+			-- Holder: the thing that moves and resizes. Everything lives inside it.
+			local holder = make("Frame", {
 				Name = "Holder",
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromOffset(_hz.X, _hz.Y),
-				Size = UDim2.fromOffset(_hw.X, _hw.Y),
+				Position = UDim2.fromOffset(startCenter.X, startCenter.Y),
+				Size = UDim2.fromOffset(startSize.X, startSize.Y),
 				BackgroundTransparency = 1,
-			}, _he)
+			}, screenGui)
 
-			local _hC = _gy("UIScale", { Name = "PopScale", Scale = 0.7 }, _hB)
+			local popScale = make("UIScale", { Name = "PopScale", Scale = 0.7 }, holder)
 
-			
-			local _hD = _gy("ImageLabel", {
+			-- Glow: soft image behind the box
+			local glow = make("ImageLabel", {
 				Name = "Glow",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
-				Size = UDim2.new(1, _eC * 2, 1, _eC * 2),
+				Size = UDim2.new(1, GLOW_SPREAD * 2, 1, GLOW_SPREAD * 2),
 				BackgroundTransparency = 1,
-				Image = _eA,
-				ImageColor3 = _eB,
+				Image = GLOW_ASSET,
+				ImageColor3 = GLOW_COLOR,
 				ImageTransparency = 1,
 				ScaleType = Enum.ScaleType.Stretch,
 				ZIndex = 1,
-			}, _hB)
+			}, holder)
 
-			
-			
+			-- 9-slice the glow using the image's real size: the corners and soft edges stay a
+			-- constant size and only the middle stretches, so resizing never distorts it.
 			task.spawn(function()
-				local _hE = os.clock() + 5
-				while _hD.Parent and os.clock() < _hE do
-					local _hF, _hG = pcall(function() return _hD.ContentImageSize end)
-					if not _hF then return end 
-					if _hG.X > 0 and _hG.Y > 0 then
-						local _hH, _hI = _hG.X * _eE, _hG.Y * _eE
-						_hD.SliceCenter = Rect.new(_hH, _hI, _hG.X - _hH, _hG.Y - _hI)
-						_hD.SliceScale = math.max(_eC, 1) / _hH
-						_hD.ScaleType = Enum.ScaleType.Slice
+				local deadline = os.clock() + 5
+				while glow.Parent and os.clock() < deadline do
+					local ok, size = pcall(function() return glow.ContentImageSize end)
+					if not ok then return end -- older client: keep the plain stretch
+					if size.X > 0 and size.Y > 0 then
+						local sx, sy = size.X * GLOW_SLICE, size.Y * GLOW_SLICE
+						glow.SliceCenter = Rect.new(sx, sy, size.X - sx, size.Y - sy)
+						glow.SliceScale = math.max(GLOW_SPREAD, 1) / sx
+						glow.ScaleType = Enum.ScaleType.Slice
 						return
 					end
 					task.wait(0.05)
 				end
 			end)
 
-			
-			local function _hJ(_hK, _hL, _hM)
-				_gr(_hD, _hL, { ImageTransparency = 1 - _eD * _hK }, _hM)
+			-- strength: 0 = off, 1 = full flash
+			local function setGlow(strength, time, style)
+				tween(glow, time, { ImageTransparency = 1 - GLOW_BRIGHTNESS * strength }, style)
 			end
 
-			
-			local _hN = _gy("Frame", {
+			-- Box
+			local box = make("Frame", {
 				Name = "Box",
 				Size = UDim2.fromScale(1, 1),
-				BackgroundColor3 = _ey,
+				BackgroundColor3 = BG_COLOR,
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
 				ZIndex = 2,
-			}, _hB)
-			local _hO = _gy("UICorner", { CornerRadius = UDim.new(0, _ht(_hw)) }, _hN)
-			local _hP = _gy("UIStroke", {
-				Color = _eV,
+			}, holder)
+			local boxCorner = make("UICorner", { CornerRadius = UDim.new(0, cornerFor(startSize)) }, box)
+			local stroke = make("UIStroke", {
+				Color = WHITE,
 				Transparency = 1,
 				Thickness = 1,
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			}, _hN)
+			}, box)
 
-			
-			local _hQ = _gy("TextButton", {
+			-- Clickable body
+			local body = make("TextButton", {
 				Name = "Body",
 				Size = UDim2.fromScale(1, 1),
 				BackgroundTransparency = 1,
@@ -1225,53 +1277,53 @@ local _AS = (function()
 				AutoButtonColor = false,
 				Selectable = false,
 				ZIndex = 1,
-			}, _hN)
+			}, box)
 
-			
-			local _hR = _gy("TextLabel", {
+			-- Text: fixed size, dead center of the box
+			local label = make("TextLabel", {
 				Name = "Label",
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, _eG),
+				Position = UDim2.new(0.5, 0, 0.5, TEXT_NUDGE_Y),
 				Size = UDim2.new(1, -28, 1, -28),
 				BackgroundTransparency = 1,
-				Text = _gZ,
-				TextColor3 = _eV,
+				Text = TEXT,
+				TextColor3 = WHITE,
 				TextTransparency = 1,
-				TextSize = _eq,
+				TextSize = TEXT_SIZE,
 				TextScaled = false,
 				TextWrapped = true,
 				TextXAlignment = Enum.TextXAlignment.Center,
 				TextYAlignment = Enum.TextYAlignment.Center,
-				FontFace = _er,
+				FontFace = FONT,
 				ZIndex = 2,
-			}, _hN)
+			}, box)
 
-			
-			local _hS = _gy("TextButton", {
+			-- Drag bar: outside the box, just below it (fixed pixel size)
+			local dragHit = make("TextButton", {
 				Name = "DragHit",
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 1, _eH),
-				Size = UDim2.fromOffset(_fe.X, _fe.Y),
+				Position = UDim2.new(0.5, 0, 1, BAR_DISTANCE),
+				Size = UDim2.fromOffset(BAR_HIT.X, BAR_HIT.Y),
 				BackgroundTransparency = 1,
 				Text = "",
 				AutoButtonColor = false,
 				Selectable = false,
 				ZIndex = 5,
-			}, _hN)
-			local _hT = _gy("Frame", {
+			}, box)
+			local bar = make("Frame", {
 				Name = "Bar",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
-				Size = _fc,
-				BackgroundColor3 = _eV,
+				Size = BAR_SIZE,
+				BackgroundColor3 = WHITE,
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
 				ZIndex = 5,
-			}, _hS)
-			_gy("UICorner", { CornerRadius = UDim.new(1, 0) }, _hT)
+			}, dragHit)
+			make("UICorner", { CornerRadius = UDim.new(1, 0) }, bar)
 
-			
-			local _hU = _gy("TextButton", {
+			-- Resize handle in the bottom-right corner (invisible hit area + the arc icon)
+			local handle = make("TextButton", {
 				Name = "ResizeHandle",
 				AnchorPoint = Vector2.new(1, 1),
 				Position = UDim2.new(1, 0, 1, 0),
@@ -1281,2152 +1333,2152 @@ local _AS = (function()
 				AutoButtonColor = false,
 				Selectable = false,
 				ZIndex = 5,
-			}, _hN)
+			}, box)
 
-			
-			
-			local _hV = _gy("CanvasGroup", {
+			-- The icon is a quarter circle drawn with round dots, so both ends are rounded.
+			-- It sits in a CanvasGroup so the overlapping dots fade as one clean shape.
+			local iconGroup = make("CanvasGroup", {
 				Name = "Icon",
 				AnchorPoint = Vector2.new(1, 1),
-				Position = UDim2.new(1, -_fr, 1, -_fr),
-				Size = UDim2.fromOffset(_fs, _fs),
+				Position = UDim2.new(1, -ICON_INSET, 1, -ICON_INSET),
+				Size = UDim2.fromOffset(ICON_BOX, ICON_BOX),
 				BackgroundTransparency = 1,
 				GroupTransparency = 1,
 				ZIndex = 5,
-			}, _hU)
+			}, handle)
 			do
-				local _hW = _fq / 2
-				local _hX = math.max(8, math.ceil((math.pi / 2 * _fp) / (_fq / 3)))
-				for _hY = 0, _hX do
-					local _hZ = (math.pi / 2) * (_hY / _hX)
-					local _ia = _gy("Frame", {
+				local half = ICON_THICK / 2
+				local steps = math.max(8, math.ceil((math.pi / 2 * ICON_R) / (ICON_THICK / 3)))
+				for i = 0, steps do
+					local angle = (math.pi / 2) * (i / steps)
+					local dot = make("Frame", {
 						Name = "Dot",
 						AnchorPoint = Vector2.new(0.5, 0.5),
-						Position = UDim2.fromOffset(_hW + _fp * math.cos(_hZ), _hW + _fp * math.sin(_hZ)),
-						Size = UDim2.fromOffset(_fq, _fq),
-						BackgroundColor3 = _eV,
+						Position = UDim2.fromOffset(half + ICON_R * math.cos(angle), half + ICON_R * math.sin(angle)),
+						Size = UDim2.fromOffset(ICON_THICK, ICON_THICK),
+						BackgroundColor3 = WHITE,
 						BorderSizePixel = 0,
 						ZIndex = 5,
-					}, _hV)
-					_gy("UICorner", { CornerRadius = UDim.new(1, 0) }, _ia)
+					}, iconGroup)
+					make("UICorner", { CornerRadius = UDim.new(1, 0) }, dot)
 				end
 			end
 
-			
-			local _ib = _gy("TextButton", {
+			-- Pill shape: a vertical bar inside the body at the right end (resizes the length only)
+			local pillHandle = make("TextButton", {
 				Name = "PillHandle",
 				AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -6, 0.5, 0),
-				Size = UDim2.fromOffset(_fi.X, _fi.Y),
+				Size = UDim2.fromOffset(PILL_HIT.X, PILL_HIT.Y),
 				BackgroundTransparency = 1,
 				Text = "",
 				AutoButtonColor = false,
 				Selectable = false,
 				Interactable = false,
 				ZIndex = 5,
-			}, _hN)
-			local _ic = _gy("Frame", {
+			}, box)
+			local pillBar = make("Frame", {
 				Name = "PillBar",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
-				Size = _fg,
-				BackgroundColor3 = _eV,
+				Size = PILL_BAR_SIZE,
+				BackgroundColor3 = WHITE,
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
 				ZIndex = 5,
-			}, _ib)
-			_gy("UICorner", { CornerRadius = UDim.new(1, 0) }, _ic)
+			}, pillHandle)
+			make("UICorner", { CornerRadius = UDim.new(1, 0) }, pillBar)
 
-			
-			
-			local _id = _gy("TextButton", {
+			-- Cycle button (top-left): a circle with two arrows. Tapping it cycles the shape
+			-- default > pill > circle, and the icon spins every time it switches
+			local collapseHit = make("TextButton", {
 				Name = "CycleHit",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0, 21, 0, 21),
-				Size = UDim2.fromOffset(_fm, _fm),
+				Size = UDim2.fromOffset(CYCLE_HIT, CYCLE_HIT),
 				BackgroundTransparency = 1,
 				Text = "",
 				AutoButtonColor = false,
 				Selectable = false,
 				ZIndex = 5,
-			}, _hN)
-			local _ie = _gy("CanvasGroup", {
+			}, box)
+			local cycleIcon = make("CanvasGroup", {
 				Name = "CycleIcon",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
-				Size = UDim2.fromOffset(_fj, _fj),
+				Size = UDim2.fromOffset(CYCLE_BOX, CYCLE_BOX),
 				BackgroundTransparency = 1,
 				GroupTransparency = 1,
 				ZIndex = 5,
-			}, _id)
+			}, collapseHit)
 			do
-				local _if = _fj / 2
-				local _ig = 5              
-				local _ih = math.rad(120) 
-				local _ii = math.max(8, math.ceil((_fk * _ih) / (_fl / 3)))
+				local center = CYCLE_BOX / 2
+				local wing = 5              -- length of each arrow-head line
+				local sweep = math.rad(120) -- how much of the circle each arrow covers
+				local steps = math.max(8, math.ceil((CYCLE_R * sweep) / (CYCLE_THICK / 3)))
 
-				local function _ij(_ik, _il, _im)
-					local _in = _gy("Frame", {
+				local function roundPart(position, size, rotation)
+					local part = make("Frame", {
 						AnchorPoint = Vector2.new(0.5, 0.5),
-						Position = UDim2.fromOffset(_ik.X, _ik.Y),
-						Size = UDim2.fromOffset(_il.X, _il.Y),
-						Rotation = _im,
-						BackgroundColor3 = _eV,
+						Position = UDim2.fromOffset(position.X, position.Y),
+						Size = UDim2.fromOffset(size.X, size.Y),
+						Rotation = rotation,
+						BackgroundColor3 = WHITE,
 						BorderSizePixel = 0,
 						ZIndex = 5,
-					}, _ie)
-					_gy("UICorner", { CornerRadius = UDim.new(1, 0) }, _in)
+					}, cycleIcon)
+					make("UICorner", { CornerRadius = UDim.new(1, 0) }, part)
 				end
 
-				for _io, _ip in ipairs({ 0, math.pi }) do
-					
-					for _iq = 0, _ii do
-						local _ir = _ip + _ih * (_iq / _ii)
-						_ij(
-							Vector2.new(_if + _fk * math.cos(_ir), _if + _fk * math.sin(_ir)),
-							Vector2.new(_fl, _fl),
+				for _, startAngle in ipairs({ 0, math.pi }) do
+					-- the arc, drawn with round dots
+					for i = 0, steps do
+						local angle = startAngle + sweep * (i / steps)
+						roundPart(
+							Vector2.new(center + CYCLE_R * math.cos(angle), center + CYCLE_R * math.sin(angle)),
+							Vector2.new(CYCLE_THICK, CYCLE_THICK),
 							0
 						)
 					end
 
-					
-					local _is = _ip + _ih
-					local _it = Vector2.new(_if + _fk * math.cos(_is), _if + _fk * math.sin(_is))
-					local _iu = Vector2.new(math.sin(_is), -math.cos(_is)) 
-					for _iv, _iw in ipairs({ math.rad(40), -math.rad(40) }) do
-						local _ix, _iy = math.cos(_iw), math.sin(_iw)
-						local _iz = Vector2.new(_iu.X * _ix - _iu.Y * _iy, _iu.X * _iy + _iu.Y * _ix)
-						_ij(_it + _iz * (_ig / 2), Vector2.new(_ig, _fl), math.deg(math.atan2(_iz.Y, _iz.X)))
+					-- the arrow head at the end of the arc (two short lines meeting at the tip)
+					local endAngle = startAngle + sweep
+					local tip = Vector2.new(center + CYCLE_R * math.cos(endAngle), center + CYCLE_R * math.sin(endAngle))
+					local back = Vector2.new(math.sin(endAngle), -math.cos(endAngle)) -- back along the arc
+					for _, spread in ipairs({ math.rad(40), -math.rad(40) }) do
+						local cosS, sinS = math.cos(spread), math.sin(spread)
+						local dir = Vector2.new(back.X * cosS - back.Y * sinS, back.X * sinS + back.Y * cosS)
+						roundPart(tip + dir * (wing / 2), Vector2.new(wing, CYCLE_THICK), math.deg(math.atan2(dir.Y, dir.X)))
 					end
 				end
 			end
 
-			
-			
-			
-			local _iA = {}
+			----------------------------------------------------------------
+			-- Smooth move + resize + shapes
+			----------------------------------------------------------------
+			local connections = {}
 
-			local _iB = "default" 
-			local _iC, _iD = false, false
-			local _iE, _iF
-			local _iG, _iH, _iI
+			local mode = "default" -- "default", "pill" or "circle"
+			local dragging, resizing = false, false
+			local activeInput, inputStart
+			local dragOrigin, resizeOriginSize, resizeTopLeft
 
-			
-			local _iJ = math.max(_et.X, _eK * 1.25)
-			local _iK = math.max(_et.X, _et.Y)
-			local _iL = math.min(_eu.X, _eu.Y)
+			-- Size limits for the pill and circle shapes
+			local pillMinWidth = math.max(MIN_SIZE.X, PILL_HEIGHT * 1.25)
+			local circleMin = math.max(MIN_SIZE.X, MIN_SIZE.Y)
+			local circleMax = math.min(MAX_SIZE.X, MAX_SIZE.Y)
 
-			local _iM = _hw
-			local _iN = _hz
-			local _iO, _iP = _hw, _hz
-			local _iQ = _ht(_hw, "default")
-			local _iR = -1
-			local _iS = -1
-			local _iT = 0
+			local sizeTarget = startSize
+			local posTarget = startCenter
+			local sizeCur, posCur = startSize, startCenter
+			local cornerCur = cornerFor(startSize, "default")
+			local lastCorner = -1
+			local lastInset = -1
+			local morphUntil = 0
 
-			
-			local _iU = math.clamp((_hw.X + _hw.Y) / 2, _iK, _iL)
-			local _iV = {
-				default = _hw,
-				pill = Vector2.new(math.clamp(_hw.X, _iJ, _eu.X), _eK),
-				circle = Vector2.new(_iU, _iU),
+			-- Each shape remembers its own size, so switching back and forth feels natural
+			local circleStart = math.clamp((startSize.X + startSize.Y) / 2, circleMin, circleMax)
+			local modeSizes = {
+				default = startSize,
+				pill = Vector2.new(math.clamp(startSize.X, pillMinWidth, MAX_SIZE.X), PILL_HEIGHT),
+				circle = Vector2.new(circleStart, circleStart),
 			}
 
-			_iA[#_iA + 1] = _b.RenderStepped:Connect(function(_iW)
-				
-				_iM = _hh(_iM)
-				if _iB == "circle" then
-					local _iX = math.min(_iM.X, _iM.Y)
-					_iM = Vector2.new(_iX, _iX)
-				elseif _iB == "pill" then
-					_iM = Vector2.new(_iM.X, math.min(_iM.Y, _eK))
+			connections[#connections + 1] = RunService.RenderStepped:Connect(function(dt)
+				-- off-screen protection every frame (and the shape rules)
+				sizeTarget = fitSize(sizeTarget)
+				if mode == "circle" then
+					local side = math.min(sizeTarget.X, sizeTarget.Y)
+					sizeTarget = Vector2.new(side, side)
+				elseif mode == "pill" then
+					sizeTarget = Vector2.new(sizeTarget.X, math.min(sizeTarget.Y, PILL_HEIGHT))
 				end
-				_iN = _hk(_iN, _iM)
+				posTarget = clampCenter(posTarget, sizeTarget)
 
-				
-				local _iY = _eI
-				if _iD then
-					_iY = _eJ
-				elseif os.clock() < _iT then
-					_iY = _eN
+				-- slower follow while dragging = the box trails behind the bar, shape changes ease in gently
+				local speed = DRAG_FOLLOW_SPEED
+				if resizing then
+					speed = RESIZE_FOLLOW_SPEED
+				elseif os.clock() < morphUntil then
+					speed = MORPH_FOLLOW_SPEED
 				end
-				local _iZ = 1 - math.exp(-_iW * _iY)
-				_iO = _hh(_iO:Lerp(_iM, _iZ))
-				_iP = _hk(_iP:Lerp(_iN, _iZ), _iO)
+				local alpha = 1 - math.exp(-dt * speed)
+				sizeCur = fitSize(sizeCur:Lerp(sizeTarget, alpha))
+				posCur = clampCenter(posCur:Lerp(posTarget, alpha), sizeCur)
 
-				_hB.Size = UDim2.fromOffset(math.floor(_iO.X + 0.5), math.floor(_iO.Y + 0.5))
-				_hB.Position = UDim2.fromOffset(math.floor(_iP.X + 0.5), math.floor(_iP.Y + 0.5))
+				holder.Size = UDim2.fromOffset(math.floor(sizeCur.X + 0.5), math.floor(sizeCur.Y + 0.5))
+				holder.Position = UDim2.fromOffset(math.floor(posCur.X + 0.5), math.floor(posCur.Y + 0.5))
 
-				
-				_iQ += (_ht(_iO, _iB) - _iQ) * (1 - math.exp(-_iW * _fo))
-				local _ja = math.floor(_iQ + 0.5)
-				if _ja ~= _iR then
-					_iR = _ja
-					_hO.CornerRadius = UDim.new(0, _ja)
+				-- the corners ease toward the roundness of the current shape
+				cornerCur += (cornerFor(sizeCur, mode) - cornerCur) * (1 - math.exp(-dt * CORNER_SPEED))
+				local corner = math.floor(cornerCur + 0.5)
+				if corner ~= lastCorner then
+					lastCorner = corner
+					boxCorner.CornerRadius = UDim.new(0, corner)
 				end
 
-				
-				local _jb = math.max(_fr, 0.293 * _iQ + 1)
-				if math.abs(_jb - _iS) > 0.05 then
-					_iS = _jb
-					local _jc = _jb - _fr
-					_hU.Position = UDim2.new(1, -_jc, 1, -_jc)
-					local _jd = _jb + 9
-					_id.Position = UDim2.new(0, _jd, 0, _jd)
+				-- the corner icons follow the rounded edge, so they always stay inside the shape
+				local inset = math.max(ICON_INSET, 0.293 * cornerCur + 1)
+				if math.abs(inset - lastInset) > 0.05 then
+					lastInset = inset
+					local extra = inset - ICON_INSET
+					handle.Position = UDim2.new(1, -extra, 1, -extra)
+					local c = inset + 9
+					collapseHit.Position = UDim2.new(0, c, 0, c)
 				end
 			end)
 
-			
-			local function _je()
-				if not _eO then return end
-				local _jf = _hf()
-				local _jg = _gb(_gY.saveFile)
-				_jg[_hb] = { x = _iN.X / _jf.X, y = _iN.Y / _jf.Y }
-				_gh(_jg, _gY.saveFile)
+			-- Save where this button is (by its FLAG)
+			local function savePosition()
+				if not SAVE_POSITION then return end
+				local v = viewport()
+				local all = loadAllPositions(opts.saveFile)
+				all[FLAG] = { x = posTarget.X / v.X, y = posTarget.Y / v.Y }
+				saveAllPositions(all, opts.saveFile)
 			end
 
-			
-			_he:GetAttributeChangedSignal("ResetPosition"):Connect(function()
-				_iN = _hk(_hy, _iM)
+			-- ResetMBPositions sends every button back to its starting point
+			screenGui:GetAttributeChangedSignal("ResetPosition"):Connect(function()
+				posTarget = clampCenter(defaultCenter, sizeTarget)
 			end)
 
-			
-			_hS.InputBegan:Connect(function(_jh)
-				if not _gF(_jh) or _iC or _iD then return end
-				_iC = true
-				_iE = _jh
-				_iF = _gH(_jh)
-				_iG = _iN
-				_gr(_hT, 0.2, { BackgroundTransparency = 0.15, Size = _fd })
-				_jh.Changed:Connect(function()
-					if _jh.UserInputState == Enum.UserInputState.End then
-						_iC = false
-						_gr(_hT, 0.3, { BackgroundTransparency = _eZ, Size = _fc })
-						_je()
+			-- Drag: only while holding the bar
+			dragHit.InputBegan:Connect(function(input)
+				if not isPress(input) or dragging or resizing then return end
+				dragging = true
+				activeInput = input
+				inputStart = p2(input)
+				dragOrigin = posTarget
+				tween(bar, 0.2, { BackgroundTransparency = 0.15, Size = BAR_SIZE_ACTIVE })
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then
+						dragging = false
+						tween(bar, 0.3, { BackgroundTransparency = BAR_IDLE, Size = BAR_SIZE })
+						savePosition()
 					end
 				end)
 			end)
-			_hS.MouseEnter:Connect(function()
-				if not _iC then _gr(_hT, 0.2, { BackgroundTransparency = 0.3 }) end
+			dragHit.MouseEnter:Connect(function()
+				if not dragging then tween(bar, 0.2, { BackgroundTransparency = 0.3 }) end
 			end)
-			_hS.MouseLeave:Connect(function()
-				if not _iC then _gr(_hT, 0.25, { BackgroundTransparency = _eZ }) end
+			dragHit.MouseLeave:Connect(function()
+				if not dragging then tween(bar, 0.25, { BackgroundTransparency = BAR_IDLE }) end
 			end)
 
-			
-			_hU.InputBegan:Connect(function(_ji)
-				if not _gF(_ji) or _iC or _iD or _iB == "pill" then return end
-				_iD = true
-				_iE = _ji
-				_iF = _gH(_ji)
-				_iH = _iM
-				_iI = _iN - _iM / 2
-				_gr(_hV, 0.2, { GroupTransparency = 0.05 })
-				_ji.Changed:Connect(function()
-					if _ji.UserInputState == Enum.UserInputState.End then
-						_iD = false
-						if _iB ~= "pill" then _gr(_hV, 0.3, { GroupTransparency = _fa }) end
+			-- Resize (default and circle shapes): only while holding the corner handle
+			handle.InputBegan:Connect(function(input)
+				if not isPress(input) or dragging or resizing or mode == "pill" then return end
+				resizing = true
+				activeInput = input
+				inputStart = p2(input)
+				resizeOriginSize = sizeTarget
+				resizeTopLeft = posTarget - sizeTarget / 2
+				tween(iconGroup, 0.2, { GroupTransparency = 0.05 })
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then
+						resizing = false
+						if mode ~= "pill" then tween(iconGroup, 0.3, { GroupTransparency = ICON_IDLE }) end
 					end
 				end)
 			end)
-			_hU.MouseEnter:Connect(function()
-				if not _iD and _iB ~= "pill" then _gr(_hV, 0.2, { GroupTransparency = 0.2 }) end
+			handle.MouseEnter:Connect(function()
+				if not resizing and mode ~= "pill" then tween(iconGroup, 0.2, { GroupTransparency = 0.2 }) end
 			end)
-			_hU.MouseLeave:Connect(function()
-				if not _iD and _iB ~= "pill" then _gr(_hV, 0.25, { GroupTransparency = _fa }) end
+			handle.MouseLeave:Connect(function()
+				if not resizing and mode ~= "pill" then tween(iconGroup, 0.25, { GroupTransparency = ICON_IDLE }) end
 			end)
 
-			
-			_ib.InputBegan:Connect(function(_jj)
-				if not _gF(_jj) or _iC or _iD or _iB ~= "pill" then return end
-				_iD = true
-				_iE = _jj
-				_iF = _gH(_jj)
-				_iH = _iM
-				_iI = _iN - _iM / 2
-				_gr(_ic, 0.2, { BackgroundTransparency = 0.15, Size = _fh })
-				_jj.Changed:Connect(function()
-					if _jj.UserInputState == Enum.UserInputState.End then
-						_iD = false
-						if _iB == "pill" then _gr(_ic, 0.3, { BackgroundTransparency = _eZ, Size = _fg }) end
+			-- Resize (pill shape): only the length, by holding the vertical bar
+			pillHandle.InputBegan:Connect(function(input)
+				if not isPress(input) or dragging or resizing or mode ~= "pill" then return end
+				resizing = true
+				activeInput = input
+				inputStart = p2(input)
+				resizeOriginSize = sizeTarget
+				resizeTopLeft = posTarget - sizeTarget / 2
+				tween(pillBar, 0.2, { BackgroundTransparency = 0.15, Size = PILL_BAR_SIZE_ACTIVE })
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then
+						resizing = false
+						if mode == "pill" then tween(pillBar, 0.3, { BackgroundTransparency = BAR_IDLE, Size = PILL_BAR_SIZE }) end
 					end
 				end)
 			end)
-			_ib.MouseEnter:Connect(function()
-				if not _iD and _iB == "pill" then _gr(_ic, 0.2, { BackgroundTransparency = 0.3 }) end
+			pillHandle.MouseEnter:Connect(function()
+				if not resizing and mode == "pill" then tween(pillBar, 0.2, { BackgroundTransparency = 0.3 }) end
 			end)
-			_ib.MouseLeave:Connect(function()
-				if not _iD and _iB == "pill" then _gr(_ic, 0.25, { BackgroundTransparency = _eZ }) end
+			pillHandle.MouseLeave:Connect(function()
+				if not resizing and mode == "pill" then tween(pillBar, 0.25, { BackgroundTransparency = BAR_IDLE }) end
 			end)
 
-			_iA[#_iA + 1] = _d.InputChanged:Connect(function(_jk)
-				if not (_iC or _iD) then return end
-				if _jk.UserInputType ~= Enum.UserInputType.MouseMovement and _jk ~= _iE then return end
+			connections[#connections + 1] = UserInputService.InputChanged:Connect(function(input)
+				if not (dragging or resizing) then return end
+				if input.UserInputType ~= Enum.UserInputType.MouseMovement and input ~= activeInput then return end
 
-				local _jl = _gH(_jk) - _iF
-				if _iC then
-					_iN = _hk(_iG + _jl, _iM)
+				local delta = p2(input) - inputStart
+				if dragging then
+					posTarget = clampCenter(dragOrigin + delta, sizeTarget)
 				else
-					local _jm = _hf()
-					local _jn
-					if _iB == "pill" then
-						
-						_jn = Vector2.new(math.clamp(_iH.X + _jl.X, _iJ, _eu.X), _eK)
-					elseif _iB == "circle" then
-						
-						local _jo = math.clamp(_iH.X + (_jl.X + _jl.Y) / 2, _iK, _iL)
-						_jn = Vector2.new(_jo, _jo)
+					local v = viewport()
+					local newSize
+					if mode == "pill" then
+						-- only the length changes, the height stays locked
+						newSize = Vector2.new(math.clamp(resizeOriginSize.X + delta.X, pillMinWidth, MAX_SIZE.X), PILL_HEIGHT)
+					elseif mode == "circle" then
+						-- x and y always stay the same size
+						local side = math.clamp(resizeOriginSize.X + (delta.X + delta.Y) / 2, circleMin, circleMax)
+						newSize = Vector2.new(side, side)
 					else
-						_jn = Vector2.new(
-							math.clamp(_iH.X + _jl.X, _et.X, _eu.X),
-							math.clamp(_iH.Y + _jl.Y, _et.Y, _eu.Y)
+						newSize = Vector2.new(
+							math.clamp(resizeOriginSize.X + delta.X, MIN_SIZE.X, MAX_SIZE.X),
+							math.clamp(resizeOriginSize.Y + delta.Y, MIN_SIZE.Y, MAX_SIZE.Y)
 						)
 					end
-					
-					_jn = Vector2.new(
-						math.min(_jn.X, _jm.X - _eF - _iI.X),
-						math.min(_jn.Y, _jm.Y - _eF - _ff - _iI.Y)
+					-- never grow past the edge of the screen
+					newSize = Vector2.new(
+						math.min(newSize.X, v.X - SCREEN_MARGIN - resizeTopLeft.X),
+						math.min(newSize.Y, v.Y - SCREEN_MARGIN - BAR_BELOW - resizeTopLeft.Y)
 					)
-					if _iB == "circle" then
-						local _jp = math.min(_jn.X, _jn.Y)
-						_jn = Vector2.new(_jp, _jp)
+					if mode == "circle" then
+						local side = math.min(newSize.X, newSize.Y)
+						newSize = Vector2.new(side, side)
 					end
-					_iM = _jn
-					_iN = _iI + _jn / 2 
+					sizeTarget = newSize
+					posTarget = resizeTopLeft + newSize / 2 -- top-left corner stays put
 				end
 			end)
 
-			
-			local _jq = _gy("TextLabel", {
+			-- Shape name: sits on top of the title and shows for a moment when the shape changes
+			local modeLabel = make("TextLabel", {
 				Name = "ModeLabel",
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = _hR.Position,
-				Size = _hR.Size,
+				Position = label.Position,
+				Size = label.Size,
 				BackgroundTransparency = 1,
 				Text = "",
-				TextColor3 = _eV,
+				TextColor3 = WHITE,
 				TextTransparency = 1,
-				TextSize = _eq,
+				TextSize = TEXT_SIZE,
 				TextScaled = false,
 				TextWrapped = true,
 				TextXAlignment = Enum.TextXAlignment.Center,
 				TextYAlignment = Enum.TextYAlignment.Center,
-				FontFace = _er,
+				FontFace = FONT,
 				ZIndex = 2,
-			}, _hN)
+			}, box)
 
-			local _jr = 0
-			local function _js(_jt)
-				_jr += 1
-				local _ju = _jr
-				_jq.Text = _jt
+			local flashToken = 0
+			local function flashModeName(name)
+				flashToken += 1
+				local token = flashToken
+				modeLabel.Text = name
 
-				
-				_gr(_hR, 0.2, { TextTransparency = 1 }, Enum.EasingStyle.Quad)
-				_gr(_jq, 0.2, { TextTransparency = _fb }, Enum.EasingStyle.Quad)
+				-- quick crossfade: the title fades out while the shape name fades in
+				tween(label, 0.2, { TextTransparency = 1 }, Enum.EasingStyle.Quad)
+				tween(modeLabel, 0.2, { TextTransparency = TEXT_TRANSPARENCY }, Enum.EasingStyle.Quad)
 
-				
-				task.delay(0.2 + _eR, function()
-					if _ju ~= _jr or not _he.Parent then return end
-					_gr(_jq, 0.4, { TextTransparency = 1 }, Enum.EasingStyle.Sine)
-					_gr(_hR, 0.4, { TextTransparency = _fb }, Enum.EasingStyle.Sine)
+				-- after a moment it fades out into the normal title
+				task.delay(0.2 + MODE_TEXT_TIME, function()
+					if token ~= flashToken or not screenGui.Parent then return end
+					tween(modeLabel, 0.4, { TextTransparency = 1 }, Enum.EasingStyle.Sine)
+					tween(label, 0.4, { TextTransparency = TEXT_TRANSPARENCY }, Enum.EasingStyle.Sine)
 				end)
 			end
 
-			
-			local _jv = { "default", "pill", "circle" }
+			-- Shapes: the cycle button goes default > pill > circle > default
+			local MODES = { "default", "pill", "circle" }
 
-			local function _jw(_jx)
-				if _jx == _iB or _iC or _iD then return end
-				_iV[_iB] = _iM 
-				_iB = _jx
-				_iM = _hh(_iV[_jx])
-				_iT = os.clock() + 0.8
+			local function setMode(newMode)
+				if newMode == mode or dragging or resizing then return end
+				modeSizes[mode] = sizeTarget -- remember the shape we're leaving
+				mode = newMode
+				sizeTarget = fitSize(modeSizes[newMode])
+				morphUntil = os.clock() + 0.8
 
-				
-				local _jy = _jx == "pill"
-				_hU.Interactable = not _jy
-				_ib.Interactable = _jy
-				_gr(_hV, 0.35, { GroupTransparency = _jy and 1 or _fa }, Enum.EasingStyle.Quad)
-				_gr(_ic, 0.4, { BackgroundTransparency = _jy and _eZ or 1 }, Enum.EasingStyle.Quad)
+				-- the old resize icon fades out, the new one fades in
+				local isPill = newMode == "pill"
+				handle.Interactable = not isPill
+				pillHandle.Interactable = isPill
+				tween(iconGroup, 0.35, { GroupTransparency = isPill and 1 or ICON_IDLE }, Enum.EasingStyle.Quad)
+				tween(pillBar, 0.4, { BackgroundTransparency = isPill and BAR_IDLE or 1 }, Enum.EasingStyle.Quad)
 
-				
-				local _jz = _eG
-				if _jy then _jz = _eL elseif _jx == "circle" then _jz = _eM end
-				local _jA = UDim2.new(0.5, 0, 0.5, _jz)
-				_gr(_hR, 0.45, { Position = _jA })
-				_gr(_jq, 0.45, { Position = _jA })
+				-- the text glides to the right height for the new shape
+				local nudge = TEXT_NUDGE_Y
+				if isPill then nudge = PILL_TEXT_NUDGE_Y elseif newMode == "circle" then nudge = CIRCLE_TEXT_NUDGE_Y end
+				local textPosition = UDim2.new(0.5, 0, 0.5, nudge)
+				tween(label, 0.45, { Position = textPosition })
+				tween(modeLabel, 0.45, { Position = textPosition })
 
-				_js(_eQ[_jx] or _jx)
+				flashModeName(MODE_NAMES[newMode] or newMode)
 			end
 
-			local _jB = 0
-			_id.Activated:Connect(function()
-				local _jC = _iB
-				_jw(_jv[(table.find(_jv, _iB) or 1) % #_jv + 1])
-				if _iB == _jC then return end 
+			local spin = 0
+			collapseHit.Activated:Connect(function()
+				local before = mode
+				setMode(MODES[(table.find(MODES, mode) or 1) % #MODES + 1])
+				if mode == before then return end -- it didn't switch (busy dragging or resizing)
 
-				
-				_jB += 360
-				_gr(_ie, 0.7, { Rotation = _jB }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+				-- spin once, smoothly, every time the shape switches
+				spin += 360
+				tween(cycleIcon, 0.7, { Rotation = spin }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			end)
-			_id.MouseEnter:Connect(function()
-				_gr(_ie, 0.2, { GroupTransparency = 0.2 })
+			collapseHit.MouseEnter:Connect(function()
+				tween(cycleIcon, 0.2, { GroupTransparency = 0.2 })
 			end)
-			_id.MouseLeave:Connect(function()
-				_gr(_ie, 0.25, { GroupTransparency = _fn })
+			collapseHit.MouseLeave:Connect(function()
+				tween(cycleIcon, 0.25, { GroupTransparency = CYCLE_IDLE })
 			end)
 
-			
-			
-			
-			local _jD = _gY.initial == true and _ha == "Toggle"
-			local _jE = 0
-			local _jF = 0
+			----------------------------------------------------------------
+			-- Click: a toggle keeps a steady on/off state, a button flashes
+			----------------------------------------------------------------
+			local isOn = opts.initial == true and kind == "Toggle"
+			local stateToken = 0
+			local glowToken = 0
 
-			local function _jG(_jH)
-				_jD = _jH
-				_jE += 1
-				local _jI = _jE
+			local function setState(on)
+				isOn = on
+				stateToken += 1
+				local token = stateToken
 
-				_gr(_hN, 0.25, { BackgroundColor3 = _jH and _eX or _ey })
-				_gr(_hP, 0.25, { Transparency = _jH and 0.3 or _eY, Thickness = _jH and 2 or 1 })
+				tween(box, 0.25, { BackgroundColor3 = on and BG_ON or BG_COLOR })
+				tween(stroke, 0.25, { Transparency = on and 0.3 or STROKE_IDLE, Thickness = on and 2 or 1 })
 
-				if _jH then
-					
-					_hJ(1, 0.08, Enum.EasingStyle.Quad)
+				if on then
+					-- bright flash, then settle into a steady glow
+					setGlow(1, 0.08, Enum.EasingStyle.Quad)
 					task.delay(0.1, function()
-						if _jI ~= _jE or not _he.Parent then return end
-						_hJ(0.55, 0.3, Enum.EasingStyle.Sine)
+						if token ~= stateToken or not screenGui.Parent then return end
+						setGlow(0.55, 0.3, Enum.EasingStyle.Sine)
 					end)
 				else
-					_hJ(0, 0.25, Enum.EasingStyle.Sine)
+					setGlow(0, 0.25, Enum.EasingStyle.Sine)
 				end
 			end
 
-			local function _jJ()
-				_jF += 1
-				local _jK = _jF
-				_hJ(1, 0.08, Enum.EasingStyle.Quad)
-				_gr(_hP, 0.08, { Transparency = 0.1, Thickness = 2 }, Enum.EasingStyle.Quad)
+			local function pulse()
+				glowToken += 1
+				local token = glowToken
+				setGlow(1, 0.08, Enum.EasingStyle.Quad)
+				tween(stroke, 0.08, { Transparency = 0.1, Thickness = 2 }, Enum.EasingStyle.Quad)
 
 				task.delay(0.12, function()
-					if _jK ~= _jF or not _he.Parent then return end
-					_hJ(0, 0.35, Enum.EasingStyle.Sine)
-					_gr(_hP, 0.35, { Transparency = _eY, Thickness = 1 }, Enum.EasingStyle.Sine)
+					if token ~= glowToken or not screenGui.Parent then return end
+					setGlow(0, 0.35, Enum.EasingStyle.Sine)
+					tween(stroke, 0.35, { Transparency = STROKE_IDLE, Thickness = 1 }, Enum.EasingStyle.Sine)
 				end)
 			end
 
-			_hQ.InputBegan:Connect(function(_jL)
-				if _gF(_jL) then _gr(_hC, 0.12, { Scale = 0.96 }) end
+			body.InputBegan:Connect(function(input)
+				if isPress(input) then tween(popScale, 0.12, { Scale = 0.96 }) end
 			end)
-			_hQ.InputEnded:Connect(function(_jM)
-				if _gF(_jM) then _gr(_hC, 0.4, { Scale = 1 }, Enum.EasingStyle.Back) end
+			body.InputEnded:Connect(function(input)
+				if isPress(input) then tween(popScale, 0.4, { Scale = 1 }, Enum.EasingStyle.Back) end
 			end)
-			_hQ.MouseEnter:Connect(function()
-				_gr(_hN, 0.25, { BackgroundColor3 = _jD and _eX:Lerp(_eV, 0.06) or _eW })
+			body.MouseEnter:Connect(function()
+				tween(box, 0.25, { BackgroundColor3 = isOn and BG_ON:Lerp(WHITE, 0.06) or BG_HOVER })
 			end)
-			_hQ.MouseLeave:Connect(function()
-				_gr(_hN, 0.3, { BackgroundColor3 = _jD and _eX or _ey })
-				_gr(_hC, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+			body.MouseLeave:Connect(function()
+				tween(box, 0.3, { BackgroundColor3 = isOn and BG_ON or BG_COLOR })
+				tween(popScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
 			end)
 
-			_hQ.Activated:Connect(function()
-				if _ha == "Toggle" then
-					local _jN = not _jD
-					_jG(_jN)
-					if _gY.onToggle then _gJ(function() _gY.onToggle(_jN) end) end
+			body.Activated:Connect(function()
+				if kind == "Toggle" then
+					local nextState = not isOn
+					setState(nextState)
+					if opts.onToggle then run(function() opts.onToggle(nextState) end) end
 				else
-					_jJ()
-					if _gY.onClick then _gJ(_gY.onClick) end
+					pulse()
+					if opts.onClick then run(opts.onClick) end
 				end
 			end)
 
-			
-			local _jO = {}
-			function _jO.SetState(_jP)
-				if _ha ~= "Toggle" or _jP == _jD then return end
-				_jG(_jP)
+			-- what the library uses to drive this button
+			local api = {}
+			function api.SetState(on)
+				if kind ~= "Toggle" or on == isOn then return end
+				setState(on)
 			end
-			function _jO.Pulse()
-				if _ha == "Button" then _jJ() end
+			function api.Pulse()
+				if kind == "Button" then pulse() end
 			end
-			function _jO.Destroy()
-				if _he.Parent then _he:Destroy() end
+			function api.Destroy()
+				if screenGui.Parent then screenGui:Destroy() end
 			end
-			_jO.Gui = _he
+			api.Gui = screenGui
 
-			
-			
-			
-			_he.Destroying:Connect(function()
-				for _jQ, _jR in ipairs(_iA) do _jR:Disconnect() end
-				table.clear(_iA)
-				if _gY.onGone then _gJ(_gY.onGone) end
+			----------------------------------------------------------------
+			-- Cleanup + pop-in
+			----------------------------------------------------------------
+			screenGui.Destroying:Connect(function()
+				for _, c in ipairs(connections) do c:Disconnect() end
+				table.clear(connections)
+				if opts.onGone then run(opts.onGone) end
 			end)
 
 
-			local _jS = {
-				{ _hN, "BackgroundTransparency", _ez },
-				{ _hP, "Transparency", _eY },
-				{ _hR, "TextTransparency", _fb },
-				{ _hT, "BackgroundTransparency", _eZ },
-				{ _hV, "GroupTransparency", _fa },
-				{ _ie, "GroupTransparency", _fn },
+			local fades = {
+				{ box, "BackgroundTransparency", BG_TRANSPARENCY },
+				{ stroke, "Transparency", STROKE_IDLE },
+				{ label, "TextTransparency", TEXT_TRANSPARENCY },
+				{ bar, "BackgroundTransparency", BAR_IDLE },
+				{ iconGroup, "GroupTransparency", ICON_IDLE },
+				{ cycleIcon, "GroupTransparency", CYCLE_IDLE },
 			}
-			_gr(_hC, 0.5, { Scale = 1 }, Enum.EasingStyle.Back)
-			for _jT, _jU in ipairs(_jS) do
-				_gr(_jU[1], 0.4, { [_jU[2]] = _jU[3] }, Enum.EasingStyle.Quad)
+			tween(popScale, 0.5, { Scale = 1 }, Enum.EasingStyle.Back)
+			for _, f in ipairs(fades) do
+				tween(f[1], 0.4, { [f[2]] = f[3] }, Enum.EasingStyle.Quad)
 			end
 
 
-			
-			if _jD then
+			-- a toggle that was already on when its button was made shows that after the pop-in
+			if isOn then
 				task.delay(0.45, function()
-					if _he.Parent then _jG(true) end
+					if screenGui.Parent then setState(true) end
 				end)
 			end
 
-			return _jO
+			return api
 
 		end
 
-		return _gX
+		return create
 	end)()
 
-	
-	
-	
+	----------------------------------------------------------------
+	-- Components
+	----------------------------------------------------------------
 	do
-		local _jW = _p.ROW_H
+		local ROW_H = C.ROW_H
 
-		
-		local function _jX(_jY, _jZ)
-			local _ka = _r.make("Frame", {
+		-- the frame every component lives in (the thin line under it is shown by the layout when another component follows)
+		local function makeItem(row, height)
+			local frame = U.make("Frame", {
 				Name = "Item",
-				Size = UDim2.new(1, 0, 0, _jZ or _jW),
+				Size = UDim2.new(1, 0, 0, height or ROW_H),
 				BackgroundTransparency = 1,
-			}, _jY._frame)
-			local _kb = _r.make("Frame", {
+			}, row._frame)
+			local sep = U.make("Frame", {
 				Name = "Sep",
 				AnchorPoint = Vector2.new(0, 1),
 				Position = UDim2.new(0, 10, 1, 0),
 				Size = UDim2.new(1, -20, 0, 1),
-				BackgroundColor3 = _q.line,
+				BackgroundColor3 = T.line,
 				BorderSizePixel = 0,
 				Visible = false,
 				ZIndex = 2,
-			}, _ka)
-			return _ka, _kb
+			}, frame)
+			return frame, sep
 		end
 
-		local function _kc(_kd, _ke)
-			return _r.button(_kd, { Name = "Hit", Size = UDim2.new(1, 0, 0, _ke or _jW), ZIndex = 1 })
+		local function makeHit(frame, height)
+			return U.button(frame, { Name = "Hit", Size = UDim2.new(1, 0, 0, height or ROW_H), ZIndex = 1 })
 		end
 
-		
-		local function _kf(_kg, _kh, _ki)
-			local _kj = _r.make("Frame", {
+		-- a soft highlight behind a row while the pointer is over it
+		local function makeHover(frame, hit, height)
+			local glow = U.make("Frame", {
 				Name = "Hover",
 				Position = UDim2.fromOffset(4, 2),
-				Size = UDim2.new(1, -8, 0, (_ki or _jW) - 4),
-				BackgroundColor3 = _q.white,
+				Size = UDim2.new(1, -8, 0, (height or ROW_H) - 4),
+				BackgroundColor3 = T.white,
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
 				ZIndex = 0,
-			}, _kg)
-			_r.corner(_kj, 6)
-			_kh.MouseEnter:Connect(function() _r.tween(_kj, 0.2, { BackgroundTransparency = 0.95 }, "soft") end)
-			_kh.MouseLeave:Connect(function() _r.tween(_kj, 0.25, { BackgroundTransparency = 1 }, "soft") end)
+			}, frame)
+			U.corner(glow, 6)
+			hit.MouseEnter:Connect(function() U.tween(glow, 0.2, { BackgroundTransparency = 0.95 }, "soft") end)
+			hit.MouseLeave:Connect(function() U.tween(glow, 0.25, { BackgroundTransparency = 1 }, "soft") end)
 		end
 
-		local function _kk(_kl, _km, _kn)
-			local _ko = _r.make("Frame", {
-				AnchorPoint = _kn,
-				Position = _km,
+		local function makeSwitch(parent, position, anchor)
+			local track = U.make("Frame", {
+				AnchorPoint = anchor,
+				Position = position,
 				Size = UDim2.fromOffset(34, 18),
-				BackgroundColor3 = _q.off,
+				BackgroundColor3 = T.off,
 				BorderSizePixel = 0,
 				ZIndex = 2,
-			}, _kl)
-			_r.corner(_ko, 9)
-			local _kp = _r.stroke(_ko, _q.white, 0.92)
-			local _kq = _r.make("Frame", {
+			}, parent)
+			U.corner(track, 9)
+			local ring = U.stroke(track, T.white, 0.92)
+			local knob = U.make("Frame", {
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.new(0, 2, 0.5, 0),
 				Size = UDim2.fromOffset(14, 14),
-				BackgroundColor3 = _q.knobOff,
+				BackgroundColor3 = T.knobOff,
 				BorderSizePixel = 0,
 				ZIndex = 3,
-			}, _ko)
-			_r.corner(_kq, 7)
-			local function _kr(_ks, _kt)
-				local _ku = { BackgroundColor3 = _ks and _q.green or _q.off }
-				local _kv = {
-					Position = _ks and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
-					BackgroundColor3 = _ks and _q.white or _q.knobOff,
+			}, track)
+			U.corner(knob, 7)
+			local function set(on, instant)
+				local trackProps = { BackgroundColor3 = on and T.green or T.off }
+				local knobProps = {
+					Position = on and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
+					BackgroundColor3 = on and T.knobOn or T.knobOff,
 				}
-				
-				local _kw = { Color = _ks and _q.green or _q.white, Transparency = _ks and 0.55 or 0.92 }
-				if _kt then
-					for _kx, _ky in pairs(_ku) do _ko[_kx] = _ky end
-					for _kz, _kA in pairs(_kv) do _kq[_kz] = _kA end
-					for _kB, _kC in pairs(_kw) do _kp[_kB] = _kC end
+				-- the outline picks up the green while it is on
+				local ringProps = { Color = on and T.green or T.white, Transparency = on and 0.55 or 0.92 }
+				if instant then
+					for key, value in pairs(trackProps) do track[key] = value end
+					for key, value in pairs(knobProps) do knob[key] = value end
+					for key, value in pairs(ringProps) do ring[key] = value end
 				else
-					_r.tween(_ko, 0.22, _ku, "fade")
-					_r.tween(_kq, 0.3, _kv, "glide")
-					_r.tween(_kp, 0.22, _kw, "fade")
+					U.tween(track, 0.22, trackProps, "fade")
+					U.tween(knob, 0.3, knobProps, "glide")
+					U.tween(ring, 0.22, ringProps, "fade")
 				end
 			end
-			return { track = _ko, knob = _kq, set = _kr }
+			return { track = track, knob = knob, set = set }
 		end
 
-		
-		local function _kD(_kE, _kF)
-			local _kG = _r.make("Frame", {
+		-- a small rounded box with a text box inside
+		local function makeChipBox(parent, props)
+			local chip = U.make("Frame", {
 				AnchorPoint = Vector2.new(1, 0.5),
-				Position = _kF.position,
-				Size = _kF.size,
-				BackgroundColor3 = _q.chip,
+				Position = props.position,
+				Size = props.size,
+				BackgroundColor3 = T.chip,
 				BorderSizePixel = 0,
 				ZIndex = 3,
-			}, _kE)
-			_r.corner(_kG, 6)
-			local _kH = _r.stroke(_kG, _q.green, 1)
-			local _kI = _r.make("TextBox", {
+			}, parent)
+			U.corner(chip, 6)
+			local ring = U.stroke(chip, T.green, 1)
+			local box = U.make("TextBox", {
 				Position = UDim2.fromOffset(8, 0),
 				Size = UDim2.new(1, -16, 1, 0),
 				BackgroundTransparency = 1,
 				ClearTextOnFocus = false,
-				Text = _kF.text or "",
-				PlaceholderText = _kF.placeholder or "",
-				PlaceholderColor3 = _q.sub,
-				TextColor3 = _q.text,
+				Text = props.text or "",
+				PlaceholderText = props.placeholder or "",
+				PlaceholderColor3 = T.sub,
+				TextColor3 = T.text,
 				TextSize = 11,
 				Font = Enum.Font.GothamMedium,
-				TextXAlignment = _kF.align or Enum.TextXAlignment.Left,
+				TextXAlignment = props.align or Enum.TextXAlignment.Left,
 				ClipsDescendants = true,
 				ZIndex = 4,
-			}, _kG)
-			_kI.Focused:Connect(function()
-				_r.tween(_kH, 0.15, { Transparency = 0.2 }, "fade")
+			}, chip)
+			box.Focused:Connect(function()
+				U.tween(ring, 0.15, { Transparency = 0.2 }, "fade")
 			end)
-			_kI.FocusLost:Connect(function()
-				_r.tween(_kH, 0.2, { Transparency = 1 }, "fade")
+			box.FocusLost:Connect(function()
+				U.tween(ring, 0.2, { Transparency = 1 }, "fade")
 			end)
-			return _kG, _kI
+			return chip, box
 		end
 
-		
-		
-		
-		local function _kJ(_kK)
-			if _kK._menu then _kK._menu.close() end
+		----------------------------------------------------------------
+		-- The 3 dots on toggles and buttons: Keybind + Mobile Button
+		----------------------------------------------------------------
+		local function closeMenu(window)
+			if window._menu then window._menu.close() end
 		end
 
-		local function _kL(_kM, _kN)
-			_kM._key = _kN
-			if _kN then _t.add(_kM) else _t.remove(_kM) end
-			_kM._window:_changed()
-			if _kM._window._refreshKeybindList then _kM._window:_refreshKeybindList() end
+		local function setKey(el, keyCode)
+			el._key = keyCode
+			if keyCode then K.add(el) else K.remove(el) end
+			el._window:_changed()
+			if el._window._refreshKeybindList then el._window:_refreshKeybindList() end
 		end
 
-		local function _kO(_kP)
-			local _kQ = _kP._mb
-			_kP._mb = nil
-			_kP._mbOn = false
-			if _kQ then _kQ.Destroy() end
+		local function destroyMB(el)
+			local handle = el._mb
+			el._mb = nil
+			el._mbOn = false
+			if handle then handle.Destroy() end
 		end
 
-		local function _kR(_kS)
-			if _kS._mb then return end
-			local _kT = _kS._window
-			_kS._mbOn = true
+		local function spawnMB(el)
+			if el._mb then return end
+			local window = el._window
+			el._mbOn = true
 
-			local _kU = 0
-			for _kV, _kW in ipairs(_kT._allList) do
-				if _kW._mb then _kU += 1 end
+			local count = 0
+			for _, other in ipairs(window._allList) do
+				if other._mb then count += 1 end
 			end
 
-			local _kX
-			local _kZ, _la = pcall(_jV, {
-				text = _kS.name,
-				flag = _kS.flag,
-				kind = _kS.kind == "toggle" and "Toggle" or "Button",
-				saveFile = _kT._paths.extras .. "/MobileButtons.json",
-				initial = _kS.kind == "toggle" and _kS.value == true,
-				offset = (_kU % 5) * 28,
-				onToggle = function(_kY) _kS:_set(_kY) end,
-				onClick = function() _kS:_run() end,
+			local handle
+			local ok, result = pcall(createMobileButton, {
+				text = el.name,
+				flag = el.flag,
+				kind = el.kind == "toggle" and "Toggle" or "Button",
+				saveFile = window._paths.extras .. "/MobileButtons.json",
+				initial = el.kind == "toggle" and el.value == true,
+				offset = (count % 5) * 28,
+				onToggle = function(on) el:_set(on) end,
+				onClick = function() el:_run() end,
 				onGone = function()
-					
-					if _kS._mb ~= _kX then return end
-					_kS._mb = nil
-					_kS._mbOn = false
-					if _kS._menuSwitch then _kS._menuSwitch.set(false) end
-					_kT:_changed()
+					-- it was deleted from outside (DestroyAllGuis, DeleteGuiByFlag): the switch goes off too
+					if el._mb ~= handle then return end
+					el._mb = nil
+					el._mbOn = false
+					if el._menuSwitch then el._menuSwitch.set(false) end
+					window:_changed()
 				end,
 			})
-			if not _kZ then
-				warn("[Library] mobile button: " .. tostring(_la))
-				_kS._mbOn = false
+			if not ok then
+				warn("[Library] mobile button: " .. tostring(result))
+				el._mbOn = false
 				return
 			end
-			_kX = _la
-			_kS._mb = _kX
+			handle = result
+			el._mb = handle
 		end
 
-		local function _lb(_lc, _ld, _le)
-			_kJ(_lc)
+		local function openMenu(window, el, anchor)
+			closeMenu(window)
 
-			local _lf = {}
-			if _ld.haveKeybinds then _lf[#_lf + 1] = "keybind" end
-			if _ld.haveMB then _lf[#_lf + 1] = "mb" end
-			if #_lf == 0 then return end
+			local rows = {}
+			if el.haveKeybinds then rows[#rows + 1] = "keybind" end
+			if el.haveMB then rows[#rows + 1] = "mb" end
+			if #rows == 0 then return end
 
-			local _lg = _lc._root
-			local _lh, _li = 200, 30
-			local _lj = #_lf * _li + (#_lf - 1) * 4 + 12
+			local root = window._root
+			local MENU_W, ROW = 200, 30
+			local menuH = #rows * ROW + (#rows - 1) * 4 + 12
 
-			local _lk = _r.button(_lg, { Name = "MenuCatcher", Size = UDim2.fromScale(1, 1), ZIndex = 60 })
+			local catcher = U.button(root, { Name = "MenuCatcher", Size = UDim2.fromScale(1, 1), ZIndex = 60 })
 
-			local _ll = _lg.AbsoluteSize
-			local _lm = _le.AbsolutePosition - _lg.AbsolutePosition
-			local _ln = math.clamp(_lm.X + _le.AbsoluteSize.X - _lh, 8, math.max(8, _ll.X - _lh - 8))
-			local _lo = math.clamp(_lm.Y + _le.AbsoluteSize.Y + 4, 8, math.max(8, _ll.Y - _lj - 8))
+			local rootSize = root.AbsoluteSize
+			local relative = anchor.AbsolutePosition - root.AbsolutePosition
+			local x = math.clamp(relative.X + anchor.AbsoluteSize.X - MENU_W, 8, math.max(8, rootSize.X - MENU_W - 8))
+			local y = math.clamp(relative.Y + anchor.AbsoluteSize.Y + 4, 8, math.max(8, rootSize.Y - menuH - 8))
 
-			local _lp = _r.make("Frame", {
+			local menu = U.make("Frame", {
 				Name = "Menu",
-				Position = UDim2.fromOffset(_ln, _lo),
-				Size = UDim2.fromOffset(_lh, _lj),
-				BackgroundColor3 = _q.card,
-				BackgroundTransparency = _q.alpha,
+				Position = UDim2.fromOffset(x, y),
+				Size = UDim2.fromOffset(MENU_W, menuH),
+				BackgroundColor3 = T.card,
+				BackgroundTransparency = T.alpha,
 				BorderSizePixel = 0,
 				ZIndex = 61,
-			}, _lg)
-			_r.corner(_lp, 10)
-			_r.rim(_lp, 0.8, 0.93)
-			local _lq = _r.make("UIScale", { Scale = 0.85 }, _lp)
-			_r.tween(_lq, 0.3, { Scale = 1 }, "settle")
+			}, root)
+			U.corner(menu, 10)
+			U.rim(menu, 0.8, 0.93)
+			local menuScale = U.make("UIScale", { Scale = 0.85 }, menu)
+			U.tween(menuScale, 0.3, { Scale = 1 }, "settle")
 
-			local _lr = false
-			local function _ls()
-				if _lr then return end
-				_lr = true
-				_lc._menu = nil
-				_ld._menuSwitch = nil
-				if _t.capturing then
-					if _t.cancel then _t.cancel() end
-					_t.capturing = nil
-					_t.cancel = nil
+			local closed = false
+			local function close()
+				if closed then return end
+				closed = true
+				window._menu = nil
+				el._menuSwitch = nil
+				if K.capturing then
+					if K.cancel then K.cancel() end
+					K.capturing = nil
+					K.cancel = nil
 				end
-				_lk:Destroy()
-				_r.tween(_lq, 0.15, { Scale = 0.85 }, "exit")
-				_r.tween(_lp, 0.15, { BackgroundTransparency = 1 }, "fade")
-				task.delay(0.22, function() _lp:Destroy() end)
+				catcher:Destroy()
+				U.tween(menuScale, 0.15, { Scale = 0.85 }, "exit")
+				U.tween(menu, 0.15, { BackgroundTransparency = 1 }, "fade")
+				task.delay(0.22, function() menu:Destroy() end)
 			end
-			_lc._menu = { close = _ls }
-			_lk.Activated:Connect(_ls)
+			window._menu = { close = close }
+			catcher.Activated:Connect(close)
 
-			for _lt, _lu in ipairs(_lf) do
-				local _lv = _r.make("Frame", {
-					Position = UDim2.fromOffset(6, 6 + (_lt - 1) * (_li + 4)),
-					Size = UDim2.new(1, -12, 0, _li),
-					BackgroundColor3 = _q.chip,
+			for index, kind in ipairs(rows) do
+				local line = U.make("Frame", {
+					Position = UDim2.fromOffset(6, 6 + (index - 1) * (ROW + 4)),
+					Size = UDim2.new(1, -12, 0, ROW),
+					BackgroundColor3 = T.chip,
 					BorderSizePixel = 0,
 					ZIndex = 62,
-				}, _lp)
-				_r.corner(_lv, 8)
+				}, menu)
+				U.corner(line, 8)
 
-				if _lu == "keybind" then
-					_r.label(_lv, {
+				if kind == "keybind" then
+					U.label(line, {
 						Position = UDim2.fromOffset(10, 0),
 						Size = UDim2.new(1, -100, 1, 0),
 						Text = "Keybind",
 						ZIndex = 63,
 					})
-					local _lw = _r.button(_lv, {
+					local keyButton = U.button(line, {
 						AnchorPoint = Vector2.new(1, 0.5),
 						Position = UDim2.new(1, -6, 0.5, 0),
 						Size = UDim2.fromOffset(78, 22),
 						BackgroundTransparency = 0,
-						BackgroundColor3 = _q.off,
-						Text = _t.label(_ld._key),
-						TextColor3 = _q.text,
+						BackgroundColor3 = T.off,
+						Text = K.label(el._key),
+						TextColor3 = T.text,
 						TextSize = 11,
 						Font = Enum.Font.GothamMedium,
 						ZIndex = 63,
 					})
-					_r.corner(_lw, 6)
-					_lw.Activated:Connect(function()
-						
-						_lw.Text = "..."
-						_r.tween(_lw, 0.15, { BackgroundColor3 = _q.green }, "fade")
-						_t.capture(function(_lx)
-							if _lx == Enum.KeyCode.Backspace then
-								_kL(_ld, nil)
-							elseif _lx ~= Enum.KeyCode.Escape then
-								_kL(_ld, _lx)
+					U.corner(keyButton, 6)
+					keyButton.Activated:Connect(function()
+						-- the next key you press becomes the keybind (Escape cancels, Backspace clears it)
+						keyButton.Text = "..."
+						U.tween(keyButton, 0.15, { BackgroundColor3 = T.green, TextColor3 = T.onAccent }, "fade")
+						K.capture(function(keyCode)
+							if keyCode == Enum.KeyCode.Backspace then
+								setKey(el, nil)
+							elseif keyCode ~= Enum.KeyCode.Escape then
+								setKey(el, keyCode)
 							end
-							if _lw.Parent then
-								_lw.Text = _t.label(_ld._key)
-								_r.tween(_lw, 0.2, { BackgroundColor3 = _q.off }, "fade")
+							if keyButton.Parent then
+								keyButton.Text = K.label(el._key)
+								U.tween(keyButton, 0.2, { BackgroundColor3 = T.off, TextColor3 = T.text }, "fade")
 							end
 						end, function()
-							if _lw.Parent then
-								_lw.Text = _t.label(_ld._key)
-								_r.tween(_lw, 0.2, { BackgroundColor3 = _q.off }, "fade")
+							if keyButton.Parent then
+								keyButton.Text = K.label(el._key)
+								U.tween(keyButton, 0.2, { BackgroundColor3 = T.off, TextColor3 = T.text }, "fade")
 							end
 						end)
 					end)
 				else
-					_r.label(_lv, {
+					U.label(line, {
 						Position = UDim2.fromOffset(10, 0),
 						Size = UDim2.new(1, -70, 1, 0),
 						Text = "Mobile Button",
 						ZIndex = 63,
 					})
-					local _ly = _kk(_lv, UDim2.new(1, -8, 0.5, 0), Vector2.new(1, 0.5))
-					_ly.track.ZIndex = 63
-					_ly.knob.ZIndex = 64
-					_ly.set(_ld._mbOn == true, true)
-					_ld._menuSwitch = _ly
-					local _lz = _r.button(_lv, { Size = UDim2.fromScale(1, 1), ZIndex = 65 })
-					_lz.Activated:Connect(function()
-						_ld:_setMB(not _ld._mbOn)
-						_ly.set(_ld._mbOn == true)
-						_lc:_changed()
+					local switch = makeSwitch(line, UDim2.new(1, -8, 0.5, 0), Vector2.new(1, 0.5))
+					switch.track.ZIndex = 63
+					switch.knob.ZIndex = 64
+					switch.set(el._mbOn == true, true)
+					el._menuSwitch = switch
+					local hit = U.button(line, { Size = UDim2.fromScale(1, 1), ZIndex = 65 })
+					hit.Activated:Connect(function()
+						el:_setMB(not el._mbOn)
+						switch.set(el._mbOn == true)
+						window:_changed()
 					end)
 				end
 			end
 		end
 
-		
-		
-		local function _lA(_lB, _lC, _lD)
-			function _lB:_setKey(_lE) _kL(self, _lE) end
-			function _lB:_setMB(_lF)
-				if _lF then _kR(self) else _kO(self) end
+		-- the 3 dots (only when the component has a keybind or a mobile button), and the methods the window
+		-- uses to apply saved extras
+		local function attachOptions(el, frame, rightOffset)
+			function el:_setKey(keyCode) setKey(self, keyCode) end
+			function el:_setMB(state)
+				if state then spawnMB(self) else destroyMB(self) end
 			end
-			if not (_lB.haveKeybinds or _lB.haveMB) then return end
-			_lB._hasOptions = true
-			local _lG = _lB._window
+			if not (el.haveKeybinds or el.haveMB) then return end
+			el._hasOptions = true
+			local window = el._window
 
-			local _lH = _r.button(_lC, {
+			local dots = U.button(frame, {
 				Name = "Options",
 				AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -_lD, 0.5, 0),
+				Position = UDim2.new(1, -rightOffset, 0.5, 0),
 				Size = UDim2.fromOffset(22, 22),
-				BackgroundColor3 = _q.white,
+				BackgroundColor3 = T.white,
 				ZIndex = 3,
 			})
-			_r.corner(_lH, 11)
-			local _lI = _r.make("ImageLabel", {
+			U.corner(dots, 11)
+			local icon = U.make("ImageLabel", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromOffset(16, 16),
 				BackgroundTransparency = 1,
-				Image = _r.assetUrl(_m),
-				ImageColor3 = _q.sub,
+				Image = U.assetUrl(ICON_DOTS),
+				ImageColor3 = T.sub,
 				ScaleType = Enum.ScaleType.Fit,
 				ZIndex = 4,
-			}, _lH)
-			_lH.MouseEnter:Connect(function()
-				_r.tween(_lH, 0.15, { BackgroundTransparency = 0.88 }, "soft")
-				_r.tween(_lI, 0.15, { ImageColor3 = _q.text }, "soft")
+			}, dots)
+			dots.MouseEnter:Connect(function()
+				U.tween(dots, 0.15, { BackgroundTransparency = 0.88 }, "soft")
+				U.tween(icon, 0.15, { ImageColor3 = T.text }, "soft")
 			end)
-			_lH.MouseLeave:Connect(function()
-				_r.tween(_lH, 0.2, { BackgroundTransparency = 1 }, "soft")
-				_r.tween(_lI, 0.2, { ImageColor3 = _q.sub }, "soft")
+			dots.MouseLeave:Connect(function()
+				U.tween(dots, 0.2, { BackgroundTransparency = 1 }, "soft")
+				U.tween(icon, 0.2, { ImageColor3 = T.sub }, "soft")
 			end)
-			_lH.Activated:Connect(function()
-				_lb(_lG, _lB, _lH)
+			dots.Activated:Connect(function()
+				openMenu(window, el, dots)
 			end)
 		end
 
-		
-		local function _lJ(_lK, _lL, _lM, _lN, _lO)
-			return _lK._window:_register(_lL, _lK, _lM, _lN, _lO)
+		-- the part every value component shares: its flag, saved values, and the search list
+		local function finish(row, el, cfg, frame, sep)
+			return row._window:_register(el, row, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.toggle(_lP, _lQ)
-			local _lR = _lP._window
-			local _lS = {
+		----------------------------------------------------------------
+		-- Toggle
+		----------------------------------------------------------------
+		function E.toggle(row, cfg)
+			local window = row._window
+			local el = {
 				kind = "toggle",
-				_window = _lR,
-				name = tostring(_lQ.name or "Toggle"),
-				callback = _lQ.callback,
-				value = _lQ.value == true,
-				haveKeybinds = _lQ.haveKeybinds == true,
-				haveMB = _lQ.haveMB == true,
+				_window = window,
+				name = tostring(cfg.name or "Toggle"),
+				callback = cfg.callback,
+				value = cfg.value == true,
+				haveKeybinds = cfg.haveKeybinds == true,
+				haveMB = cfg.haveMB == true,
 			}
-			local _lT, _lU = _jX(_lP)
-			local _lV = _kc(_lT)
-			_kf(_lT, _lV)
-			local _lW = _r.label(_lT, {
+			local frame, sep = makeItem(row)
+			local hit = makeHit(frame)
+			makeHover(frame, hit)
+			local label = U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
 				Size = UDim2.new(1, -72, 1, 0),
-				Text = _lS.name,
+				Text = el.name,
 				ZIndex = 2,
 			})
-			local _lX = _kk(_lT, UDim2.new(1, -12, 0.5, 0), Vector2.new(1, 0.5))
-			_lX.set(_lS.value, true)
-			_lA(_lS, _lT, 12 + 34 + 6)
+			local switch = makeSwitch(frame, UDim2.new(1, -12, 0.5, 0), Vector2.new(1, 0.5))
+			switch.set(el.value, true)
+			attachOptions(el, frame, 12 + 34 + 6)
 
-			function _lS:_updateLabel()
-				local _lY = 12 + 34 + 12
-				if self._hasOptions then _lY += 30 end
-				_lW.Size = UDim2.new(1, -_lY, 1, 0)
+			function el:_updateLabel()
+				local reserve = 12 + 34 + 12
+				if self._hasOptions then reserve += 30 end
+				label.Size = UDim2.new(1, -reserve, 1, 0)
 			end
-			_lS:_updateLabel()
+			el:_updateLabel()
 
-			function _lS:_natural() return self.value end
-			function _lS:_serialize() return self.value end
-			function _lS:_set(_lZ, _ma)
-				_lZ = _lZ == true
-				if self.value == _lZ then return end
-				self.value = _lZ
-				_lX.set(_lZ)
-				_lR._values[self.flag] = _lZ
-				if self._mb then self._mb.SetState(_lZ) end
-				_lR:_changed()
+			function el:_natural() return self.value end
+			function el:_serialize() return self.value end
+			function el:_set(value, quiet)
+				value = value == true
+				if self.value == value then return end
+				self.value = value
+				switch.set(value)
+				window._values[self.flag] = value
+				if self._mb then self._mb.SetState(value) end
+				window:_changed()
 				if self._applyChildren then self:_applyChildren() end
-				if not _ma then _r.run(self.callback, _lZ) end
+				if not quiet then U.run(self.callback, value) end
 			end
-			function _lS:_load(_mb)
-				if type(_mb) ~= "boolean" then return false end
-				self:_set(_mb, true)
+			function el:_load(data)
+				if type(data) ~= "boolean" then return false end
+				self:_set(data, true)
 				return true
 			end
-			function _lS:_fire() _r.run(self.callback, self.value) end
-			function _lS:_onKey() self:_set(not self.value) end
+			function el:_fire() U.run(self.callback, self.value) end
+			function el:_onKey() self:_set(not self.value) end
 
-			_lV.Activated:Connect(function() _lS:_onKey() end)
-			return _lJ(_lP, _lS, _lQ, _lT, _lU)
+			hit.Activated:Connect(function() el:_onKey() end)
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.button(_mc, _md)
-			local _me = _mc._window
-			local _mf = {
+		----------------------------------------------------------------
+		-- Button (no flash, no label)
+		----------------------------------------------------------------
+		function E.button(row, cfg)
+			local window = row._window
+			local el = {
 				kind = "button",
-				_window = _me,
-				name = tostring(_md.name or "Button"),
-				callback = _md.callback,
-				haveKeybinds = _md.haveKeybinds == true,
-				haveMB = _md.haveMB == true,
+				_window = window,
+				name = tostring(cfg.name or "Button"),
+				callback = cfg.callback,
+				haveKeybinds = cfg.haveKeybinds == true,
+				haveMB = cfg.haveMB == true,
 			}
-			local _mg, _mh = _jX(_mc)
-			local _mi = _kc(_mg)
-			_kf(_mg, _mi)
-			local _mj = _r.label(_mg, {
+			local frame, sep = makeItem(row)
+			local hit = makeHit(frame)
+			makeHover(frame, hit)
+			local label = U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
 				Size = UDim2.new(1, -24, 1, 0),
-				Text = _mf.name,
+				Text = el.name,
 				ZIndex = 2,
 			})
-			_lA(_mf, _mg, 10)
+			attachOptions(el, frame, 10)
 
-			function _mf:_updateLabel()
-				local _mk = 24
-				if self._hasOptions then _mk += 30 end
-				_mj.Size = UDim2.new(1, -_mk, 1, 0)
+			function el:_updateLabel()
+				local reserve = 24
+				if self._hasOptions then reserve += 30 end
+				label.Size = UDim2.new(1, -reserve, 1, 0)
 			end
-			_mf:_updateLabel()
+			el:_updateLabel()
 
-			function _mf:_run() _r.run(self.callback) end
-			function _mf:_onKey()
+			function el:_run() U.run(self.callback) end
+			function el:_onKey()
 				self:_run()
 				if self._mb then self._mb.Pulse() end
 			end
 
-			_mi.Activated:Connect(function() _mf:_run() end)
-			return _lJ(_mc, _mf, _md, _mg, _mh)
+			hit.Activated:Connect(function() el:_run() end)
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.slider(_ml, _mm)
-			local _mn = _ml._window
-			local _mo, _mp = 0, 100
-			if type(_mm.range) == "table" then
-				_mo = tonumber(_mm.range[1]) or 0
-				_mp = tonumber(_mm.range[2]) or (_mo + 100)
+		----------------------------------------------------------------
+		-- Slider
+		----------------------------------------------------------------
+		function E.slider(row, cfg)
+			local window = row._window
+			local minValue, maxValue = 0, 100
+			if type(cfg.range) == "table" then
+				minValue = tonumber(cfg.range[1]) or 0
+				maxValue = tonumber(cfg.range[2]) or (minValue + 100)
 			end
-			if _mp <= _mo then _mp = _mo + 1 end
-			local _mq = tonumber(_mm.increment) or 1
-			if _mq <= 0 then _mq = 1 end
-			local _mr = _r.decimalsOf(_mq)
+			if maxValue <= minValue then maxValue = minValue + 1 end
+			local increment = tonumber(cfg.increment) or 1
+			if increment <= 0 then increment = 1 end
+			local decimals = U.decimalsOf(increment)
 
-			local function _ms(_mt)
-				_mt = math.clamp(_mt, _mo, _mp)
-				local _mu = math.floor((_mt - _mo) / _mq + 0.5)
-				_mt = _mo + _mu * _mq
-				_mt = tonumber(string.format("%." .. _mr .. "f", _mt)) or _mt
-				return math.clamp(_mt, _mo, _mp)
+			local function snap(value)
+				value = math.clamp(value, minValue, maxValue)
+				local steps = math.floor((value - minValue) / increment + 0.5)
+				value = minValue + steps * increment
+				value = tonumber(string.format("%." .. decimals .. "f", value)) or value
+				return math.clamp(value, minValue, maxValue)
 			end
 
-			local _mv = {
+			local el = {
 				kind = "slider",
-				_window = _mn,
-				name = tostring(_mm.name or "Slider"),
-				callback = _mm.callback,
-				value = _ms(tonumber(_mm.value) or _mo),
+				_window = window,
+				name = tostring(cfg.name or "Slider"),
+				callback = cfg.callback,
+				value = snap(tonumber(cfg.value) or minValue),
 			}
 
-			local _mw, _mx = _jX(_ml)
-			_r.label(_mw, {
+			local frame, sep = makeItem(row)
+			U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
 				Size = UDim2.new(0.4, -12, 1, 0),
-				Text = _mv.name,
+				Text = el.name,
 				ZIndex = 2,
 			})
-			local _my, _mz = _kD(_mw, {
+			local chip, valueBox = makeChipBox(frame, {
 				position = UDim2.new(1, -10, 0.5, 0),
 				size = UDim2.fromOffset(42, 20),
 				text = "",
 				align = Enum.TextXAlignment.Center,
 			})
-			_mz.Position = UDim2.fromOffset(2, 0)
-			_mz.Size = UDim2.new(1, -4, 1, 0)
+			valueBox.Position = UDim2.fromOffset(2, 0)
+			valueBox.Size = UDim2.new(1, -4, 1, 0)
 
-			local _mA = _r.make("Frame", {
+			local track = U.make("Frame", {
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.new(0.4, 0, 0.5, 0),
 				Size = UDim2.new(0.6, -(10 + 42 + 12), 0, 4),
-				BackgroundColor3 = _q.off,
+				BackgroundColor3 = T.off,
 				BorderSizePixel = 0,
 				ZIndex = 2,
-			}, _mw)
-			_r.corner(_mA, 2)
-			local _mB = _r.make("Frame", {
+			}, frame)
+			U.corner(track, 2)
+			local fill = U.make("Frame", {
 				Size = UDim2.fromScale(0, 1),
-				BackgroundColor3 = _q.green,
+				BackgroundColor3 = T.green,
 				BorderSizePixel = 0,
 				ZIndex = 3,
-			}, _mA)
-			_r.corner(_mB, 2)
-			_r.make("UIGradient", {
-				Color = ColorSequence.new(_q.green:Lerp(Color3.new(0, 0, 0), 0.28), _q.green),
-			}, _mB)
-			local _mC = _r.make("Frame", {
+			}, track)
+			U.corner(fill, 2)
+			U.make("UIGradient", {
+				Color = ColorSequence.new(T.green:Lerp(Color3.new(0, 0, 0), 0.28), T.green),
+			}, fill)
+			local knob = U.make("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0, 0.5),
 				Size = UDim2.fromOffset(10, 10),
-				BackgroundColor3 = _q.white,
+				BackgroundColor3 = T.white,
 				BorderSizePixel = 0,
 				ZIndex = 4,
-			}, _mA)
-			_r.corner(_mC, 5)
-			_r.stroke(_mC, Color3.new(0, 0, 0), 0.55, 1)
+			}, track)
+			U.corner(knob, 5)
+			U.stroke(knob, Color3.new(0, 0, 0), 0.55, 1)
 
-			
-			local _mD = _r.button(_mw, {
+			-- the grab area: the track, a little wider than it is, the full height of the row
+			local hit = U.button(frame, {
 				Name = "Hit",
 				Position = UDim2.new(0.4, -8, 0, 0),
 				Size = UDim2.new(0.6, -(10 + 42 + 6), 1, 0),
 				ZIndex = 5,
 			})
 
-			local function _mE(_mF)
-				local _mG = (_mv.value - _mo) / (_mp - _mo)
-				if _mF then
-					_mB.Size = UDim2.fromScale(_mG, 1)
-					_mC.Position = UDim2.fromScale(_mG, 0.5)
+			local function render(instant)
+				local alpha = (el.value - minValue) / (maxValue - minValue)
+				if instant then
+					fill.Size = UDim2.fromScale(alpha, 1)
+					knob.Position = UDim2.fromScale(alpha, 0.5)
 				else
-					_r.tween(_mB, 0.06, { Size = UDim2.fromScale(_mG, 1) }, "track")
-					_r.tween(_mC, 0.06, { Position = UDim2.fromScale(_mG, 0.5) }, "track")
+					U.tween(fill, 0.06, { Size = UDim2.fromScale(alpha, 1) }, "track")
+					U.tween(knob, 0.06, { Position = UDim2.fromScale(alpha, 0.5) }, "track")
 				end
-				_mz.Text = string.format("%." .. _mr .. "f", _mv.value)
+				valueBox.Text = string.format("%." .. decimals .. "f", el.value)
 			end
-			_mE(true)
+			render(true)
 
-			function _mv:_natural() return self.value end
-			function _mv:_serialize() return self.value end
-			function _mv:_set(_mH, _mI)
-				_mH = _ms(tonumber(_mH) or self.value)
-				if _mH == self.value then
-					_mE(true)
+			function el:_natural() return self.value end
+			function el:_serialize() return self.value end
+			function el:_set(value, quiet)
+				value = snap(tonumber(value) or self.value)
+				if value == self.value then
+					render(true)
 					return
 				end
-				self.value = _mH
-				_mE()
-				_mn._values[self.flag] = _mH
-				_mn:_changed()
-				if not _mI then _r.run(self.callback, _mH) end
+				self.value = value
+				render()
+				window._values[self.flag] = value
+				window:_changed()
+				if not quiet then U.run(self.callback, value) end
 			end
-			function _mv:_load(_mJ)
-				if type(_mJ) ~= "number" then return false end
-				self:_set(_mJ, true)
+			function el:_load(data)
+				if type(data) ~= "number" then return false end
+				self:_set(data, true)
 				return true
 			end
-			function _mv:_fire() _r.run(self.callback, self.value) end
+			function el:_fire() U.run(self.callback, self.value) end
 
-			local function _mK(_mL)
-				local _mM = math.clamp((_mL - _mA.AbsolutePosition.X) / math.max(1, _mA.AbsoluteSize.X), 0, 1)
-				_mv:_set(_mo + (_mp - _mo) * _mM)
+			local function fromX(x)
+				local alpha = math.clamp((x - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X), 0, 1)
+				el:_set(minValue + (maxValue - minValue) * alpha)
 			end
 
-			
-			_mD.InputBegan:Connect(function(_mN)
-				if not _r.isPress(_mN) then return end
-				local _mP = _s.begin(_mN, function(_mO)
-					_mK(_r.p2(_mO).X)
+			-- press and slide: the tab stops scrolling while you do
+			hit.InputBegan:Connect(function(input)
+				if not U.isPress(input) then return end
+				local started = D.begin(input, function(moved)
+					fromX(U.p2(moved).X)
 				end, function()
-					_r.tween(_mC, 0.2, { Size = UDim2.fromOffset(10, 10) }, "glide")
-				end, _ml._tab._page)
-				if not _mP then return end
-				_r.tween(_mC, 0.15, { Size = UDim2.fromOffset(14, 14) }, "glide")
-				_mK(_r.p2(_mN).X)
+					U.tween(knob, 0.2, { Size = UDim2.fromOffset(10, 10) }, "glide")
+				end, row._tab._page)
+				if not started then return end
+				U.tween(knob, 0.15, { Size = UDim2.fromOffset(14, 14) }, "glide")
+				fromX(U.p2(input).X)
 			end)
 
-			_mz.FocusLost:Connect(function()
-				local _mQ = tonumber(_mz.Text)
-				if _mQ then _mv:_set(_mQ) else _mE(true) end
+			valueBox.FocusLost:Connect(function()
+				local typed = tonumber(valueBox.Text)
+				if typed then el:_set(typed) else render(true) end
 			end)
 
-			return _lJ(_ml, _mv, _mm, _mw, _mx)
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.dropdown(_mR, _mS)
-			local _mT = _mR._window
-			local _mU = 26
-			local _mV = {
+		----------------------------------------------------------------
+		-- Dropdown (multiSelect for several)
+		----------------------------------------------------------------
+		function E.dropdown(row, cfg)
+			local window = row._window
+			local OPTION_H = 26
+			local el = {
 				kind = "dropdown",
-				_window = _mT,
-				name = tostring(_mS.name or "Dropdown"),
-				callback = _mS.callback,
-				multi = _mS.multiSelect == true,
+				_window = window,
+				name = tostring(cfg.name or "Dropdown"),
+				callback = cfg.callback,
+				multi = cfg.multiSelect == true,
 				options = {},
 				selected = {},
 			}
-			for _mW, _mX in ipairs(_mS.options or {}) do _mV.options[#_mV.options + 1] = tostring(_mX) end
+			for _, option in ipairs(cfg.options or {}) do el.options[#el.options + 1] = tostring(option) end
 
-			local function _mY(_mZ)
-				local _na = {}
-				local _nb = type(_mZ) == "table" and _mZ or (_mZ ~= nil and { _mZ } or {})
-				for _nc, _nd in ipairs(_nb) do
-					_nd = tostring(_nd)
-					if table.find(_mV.options, _nd) and not table.find(_na, _nd) then
-						_na[#_na + 1] = _nd
-						if not _mV.multi then break end
+			local function pick(value)
+				local chosen = {}
+				local list = type(value) == "table" and value or (value ~= nil and { value } or {})
+				for _, entry in ipairs(list) do
+					entry = tostring(entry)
+					if table.find(el.options, entry) and not table.find(chosen, entry) then
+						chosen[#chosen + 1] = entry
+						if not el.multi then break end
 					end
 				end
-				_mV.selected = _na
+				el.selected = chosen
 			end
-			_mY(_mS.value)
+			pick(cfg.value)
 
-			local _ne, _nf = _jX(_mR)
-			_ne.ClipsDescendants = true
-			local _ng = _kc(_ne)
-			_kf(_ne, _ng)
-			_r.label(_ne, {
+			local frame, sep = makeItem(row)
+			frame.ClipsDescendants = true
+			local hit = makeHit(frame)
+			makeHover(frame, hit)
+			U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
-				Size = UDim2.new(0.5, -12, 0, _jW),
-				Text = _mV.name,
+				Size = UDim2.new(0.5, -12, 0, ROW_H),
+				Text = el.name,
 				ZIndex = 2,
 			})
 
-			local _nh = _r.make("Frame", {
+			local chip = U.make("Frame", {
 				AnchorPoint = Vector2.new(1, 0),
-				Position = UDim2.new(1, -10, 0, (_jW - 20) / 2),
+				Position = UDim2.new(1, -10, 0, (ROW_H - 20) / 2),
 				Size = UDim2.new(0.5, -14, 0, 20),
-				BackgroundColor3 = _q.chip,
+				BackgroundColor3 = T.chip,
 				BorderSizePixel = 0,
 				ZIndex = 2,
-			}, _ne)
-			_r.corner(_nh, 6)
-			local _ni = _r.label(_nh, {
+			}, frame)
+			U.corner(chip, 6)
+			local valueLabel = U.label(chip, {
 				Position = UDim2.fromOffset(8, 0),
 				Size = UDim2.new(1, -28, 1, 0),
 				Text = "None",
 				TextSize = 11,
-				TextColor3 = _q.text,
+				TextColor3 = T.text,
 				ZIndex = 3,
 			})
-			local _nj = _r.make("Frame", {
+			local chevron = U.make("Frame", {
 				AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -8, 0.5, 0),
 				Size = UDim2.fromOffset(12, 12),
 				BackgroundTransparency = 1,
 				ZIndex = 3,
-			}, _nh)
-			if _r.hasIcon(_n) then
-				_r.make("ImageLabel", {
+			}, chip)
+			if U.hasIcon(ICON_DROPDOWN) then
+				U.make("ImageLabel", {
 					Size = UDim2.fromScale(1, 1),
 					BackgroundTransparency = 1,
-					Image = _r.assetUrl(_n),
-					ImageColor3 = _q.sub,
+					Image = U.assetUrl(ICON_DROPDOWN),
+					ImageColor3 = T.sub,
 					ScaleType = Enum.ScaleType.Fit,
 					ZIndex = 3,
-				}, _nj)
+				}, chevron)
 			else
-				for _nk, _nl in ipairs({ { -3, 45 }, { 3, -45 } }) do
-					local _nm = _r.make("Frame", {
+				for _, spec in ipairs({ { -3, 45 }, { 3, -45 } }) do
+					local arm = U.make("Frame", {
 						AnchorPoint = Vector2.new(0.5, 0.5),
-						Position = UDim2.new(0.5, _nl[1], 0.5, 0),
+						Position = UDim2.new(0.5, spec[1], 0.5, 0),
 						Size = UDim2.fromOffset(6, 2),
-						Rotation = _nl[2],
-						BackgroundColor3 = _q.sub,
+						Rotation = spec[2],
+						BackgroundColor3 = T.sub,
 						BorderSizePixel = 0,
 						ZIndex = 3,
-					}, _nj)
-					_r.corner(_nm, 1)
+					}, chevron)
+					U.corner(arm, 1)
 				end
 			end
 
-			local _nn = _r.make("ScrollingFrame", {
+			local list = U.make("ScrollingFrame", {
 				Name = "List",
-				Position = UDim2.fromOffset(8, _jW + 2),
+				Position = UDim2.fromOffset(8, ROW_H + 2),
 				Size = UDim2.new(1, -16, 0, 0),
-				BackgroundColor3 = _q.panel,
+				BackgroundColor3 = T.panel,
 				BorderSizePixel = 0,
 				ScrollBarThickness = 3,
-				ScrollBarImageColor3 = _q.line,
+				ScrollBarImageColor3 = T.line,
 				CanvasSize = UDim2.new(),
 				AutomaticCanvasSize = Enum.AutomaticSize.Y,
 				ScrollingDirection = Enum.ScrollingDirection.Y,
 				ZIndex = 2,
-			}, _ne)
-			_r.corner(_nn, 8)
-			_r.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, _nn)
-			_r.make("UIPadding", {
+			}, frame)
+			U.corner(list, 8)
+			U.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, list)
+			U.make("UIPadding", {
 				PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
 				PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4),
-			}, _nn)
+			}, list)
 
-			local _no = {}
-			local _np = false
-			local _nq = 0
+			local buttons = {}
+			local open = false
+			local listHeight = 0
 
-			local function _nr()
-				if #_mV.selected == 0 then
-					_ni.Text = "None"
-				elseif #_mV.selected == 1 or not _mV.multi then
-					_ni.Text = _mV.selected[1]
+			local function refresh()
+				if #el.selected == 0 then
+					valueLabel.Text = "None"
+				elseif #el.selected == 1 or not el.multi then
+					valueLabel.Text = el.selected[1]
 				else
-					_ni.Text = #_mV.selected .. " selected"
+					valueLabel.Text = #el.selected .. " selected"
 				end
-				for _ns, _nt in ipairs(_no) do
-					local _nu = table.find(_mV.selected, _mV.options[_ns]) ~= nil
-					_r.tween(_nt.dot, 0.2, { BackgroundTransparency = _nu and 0 or 1 }, "fade")
-					_r.tween(_nt.button, 0.2, { TextColor3 = _nu and _q.text or _q.sub }, "fade")
+				for index, entry in ipairs(buttons) do
+					local on = table.find(el.selected, el.options[index]) ~= nil
+					U.tween(entry.dot, 0.2, { BackgroundTransparency = on and 0 or 1 }, "fade")
+					U.tween(entry.button, 0.2, { TextColor3 = on and T.text or T.sub }, "fade")
 				end
 			end
 
-			local function _nv(_nw)
-				_np = _nw
-				local _nx = _nw and (_jW + 2 + _nq + 8) or _jW
-				_r.tween(_ne, 0.35, { Size = UDim2.new(1, 0, 0, _nx) }, "morph")
-				_r.tween(_nn, 0.35, { Size = UDim2.new(1, -16, 0, _nq) }, "morph")
-				_r.tween(_nj, 0.35, { Rotation = _nw and 180 or 0 }, "turn")
+			local function setOpen(state)
+				open = state
+				local height = state and (ROW_H + 2 + listHeight + 8) or ROW_H
+				U.tween(frame, 0.35, { Size = UDim2.new(1, 0, 0, height) }, "morph")
+				U.tween(list, 0.35, { Size = UDim2.new(1, -16, 0, listHeight) }, "morph")
+				U.tween(chevron, 0.35, { Rotation = state and 180 or 0 }, "turn")
 			end
 
-			local function _ny()
-				for _nz, _nA in ipairs(_no) do _nA.button:Destroy() end
-				_no = {}
-				_nq = math.min(#_mV.options * _mU + 8, 164)
-				for _nB, _nC in ipairs(_mV.options) do
-					local _nD = _r.button(_nn, {
-						LayoutOrder = _nB,
-						Size = UDim2.new(1, 0, 0, _mU),
-						Text = _nC,
-						TextColor3 = _q.sub,
+			local function build()
+				for _, entry in ipairs(buttons) do entry.button:Destroy() end
+				buttons = {}
+				listHeight = math.min(#el.options * OPTION_H + 8, 164)
+				for index, option in ipairs(el.options) do
+					local button = U.button(list, {
+						LayoutOrder = index,
+						Size = UDim2.new(1, 0, 0, OPTION_H),
+						Text = option,
+						TextColor3 = T.sub,
 						TextSize = 11,
 						Font = Enum.Font.GothamMedium,
 						TextXAlignment = Enum.TextXAlignment.Left,
 						ZIndex = 3,
 					})
-					_r.make("UIPadding", { PaddingLeft = UDim.new(0, 10) }, _nD)
-					local _nE = _r.make("Frame", {
+					U.make("UIPadding", { PaddingLeft = UDim.new(0, 10) }, button)
+					local dot = U.make("Frame", {
 						AnchorPoint = Vector2.new(1, 0.5),
 						Position = UDim2.new(1, -8, 0.5, 0),
 						Size = UDim2.fromOffset(7, 7),
-						BackgroundColor3 = _q.green,
+						BackgroundColor3 = T.green,
 						BackgroundTransparency = 1,
 						BorderSizePixel = 0,
 						ZIndex = 4,
-					}, _nD)
-					_r.corner(_nE, 4)
-					_nD.Activated:Connect(function()
-						if _mV.multi then
-							local _nF = _r.copyList(_mV.selected)
-							local _nG = table.find(_nF, _nC)
-							if _nG then table.remove(_nF, _nG) else _nF[#_nF + 1] = _nC end
-							_mV:_set(_nF)
+					}, button)
+					U.corner(dot, 4)
+					button.Activated:Connect(function()
+						if el.multi then
+							local chosen = U.copyList(el.selected)
+							local at = table.find(chosen, option)
+							if at then table.remove(chosen, at) else chosen[#chosen + 1] = option end
+							el:_set(chosen)
 						else
-							if _mV.selected[1] ~= _nC then _mV:_set(_nC) end
-							_nv(false)
+							if el.selected[1] ~= option then el:_set(option) end
+							setOpen(false)
 						end
 					end)
-					_no[_nB] = { button = _nD, dot = _nE }
+					buttons[index] = { button = button, dot = dot }
 				end
-				_nr()
-				if _np then _nv(true) end
+				refresh()
+				if open then setOpen(true) end
 			end
 
-			function _mV:_natural()
-				if self.multi then return _r.copyList(self.selected) end
+			function el:_natural()
+				if self.multi then return U.copyList(self.selected) end
 				return self.selected[1]
 			end
-			function _mV:_serialize() return _r.copyList(self.selected) end
-			function _mV:_set(_nH, _nI)
-				_mY(_nH)
-				_nr()
-				_mT._values[self.flag] = self:_natural()
-				_mT:_changed()
-				if not _nI then _r.run(self.callback, self:_natural()) end
+			function el:_serialize() return U.copyList(self.selected) end
+			function el:_set(value, quiet)
+				pick(value)
+				refresh()
+				window._values[self.flag] = self:_natural()
+				window:_changed()
+				if not quiet then U.run(self.callback, self:_natural()) end
 			end
-			function _mV:_load(_nJ)
-				if type(_nJ) ~= "table" and type(_nJ) ~= "string" then return false end
-				self:_set(_nJ, true)
+			function el:_load(data)
+				if type(data) ~= "table" and type(data) ~= "string" then return false end
+				self:_set(data, true)
 				return true
 			end
-			function _mV:_fire() _r.run(self.callback, self:_natural()) end
-			
-			function _mV:_setOptions(_nK)
+			function el:_fire() U.run(self.callback, self:_natural()) end
+			-- (used by the Settings tab) replace the options, dropping a selection that no longer exists
+			function el:_setOptions(options)
 				self.options = {}
-				for _nL, _nM in ipairs(_nK) do self.options[#self.options + 1] = tostring(_nM) end
-				_mY(self.selected)
-				_ny()
+				for _, option in ipairs(options) do self.options[#self.options + 1] = tostring(option) end
+				pick(self.selected)
+				build()
 			end
 
-			_ng.Activated:Connect(function() _nv(not _np) end)
-			_ny()
-			return _lJ(_mR, _mV, _mS, _ne, _nf)
+			hit.Activated:Connect(function() setOpen(not open) end)
+			build()
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.input(_nN, _nO)
-			local _nP = _nN._window
-			local _nQ = {
+		----------------------------------------------------------------
+		-- Input (a text box, commits when you press enter or click away)
+		----------------------------------------------------------------
+		function E.input(row, cfg)
+			local window = row._window
+			local el = {
 				kind = "input",
-				_window = _nP,
-				name = tostring(_nO.name or "Input"),
-				callback = _nO.callback,
-				value = tostring(_nO.value or ""),
+				_window = window,
+				name = tostring(cfg.name or "Input"),
+				callback = cfg.callback,
+				value = tostring(cfg.value or ""),
 			}
-			local _nR, _nS = _jX(_nN)
-			_r.label(_nR, {
+			local frame, sep = makeItem(row)
+			U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
 				Size = UDim2.new(0.4, -12, 1, 0),
-				Text = _nQ.name,
+				Text = el.name,
 				ZIndex = 2,
 			})
-			local _nT, _nU = _kD(_nR, {
+			local chip, box = makeChipBox(frame, {
 				position = UDim2.new(1, -10, 0.5, 0),
 				size = UDim2.new(0.6, -16, 0, 22),
-				text = _nQ.value,
-				placeholder = tostring(_nO.placeholder or ""),
+				text = el.value,
+				placeholder = tostring(cfg.placeholder or ""),
 			})
 
-			function _nQ:_natural() return self.value end
-			function _nQ:_serialize() return self.value end
-			function _nQ:_set(_nV, _nW)
-				_nV = tostring(_nV or "")
-				_nU.Text = _nV
-				if _nV == self.value then return end
-				self.value = _nV
-				_nP._values[self.flag] = _nV
-				_nP:_changed()
-				if not _nW then _r.run(self.callback, _nV) end
+			function el:_natural() return self.value end
+			function el:_serialize() return self.value end
+			function el:_set(value, quiet)
+				value = tostring(value or "")
+				box.Text = value
+				if value == self.value then return end
+				self.value = value
+				window._values[self.flag] = value
+				window:_changed()
+				if not quiet then U.run(self.callback, value) end
 			end
-			function _nQ:_load(_nX)
-				if type(_nX) ~= "string" then return false end
-				self:_set(_nX, true)
+			function el:_load(data)
+				if type(data) ~= "string" then return false end
+				self:_set(data, true)
 				return true
 			end
-			function _nQ:_fire() _r.run(self.callback, self.value) end
-			function _nQ:_currentText() return _nU.Text end
+			function el:_fire() U.run(self.callback, self.value) end
+			function el:_currentText() return box.Text end
 
-			_nU.FocusLost:Connect(function()
-				_nQ:_set(_nU.Text)
+			box.FocusLost:Connect(function()
+				el:_set(box.Text)
 			end)
-			return _lJ(_nN, _nQ, _nO, _nR, _nS)
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.keybind(_nY, _nZ)
-			local _oa = _nY._window
-			local function _ob(_oc)
-				if typeof(_oc) == "EnumItem" then return _oc end
-				if type(_oc) == "string" and _oc ~= "" then
-					local _od, _oe = pcall(function() return Enum.KeyCode[_oc] end)
-					if _od then return _oe end
+		----------------------------------------------------------------
+		-- Keybind (shows the key, outputs an Enum.KeyCode)
+		----------------------------------------------------------------
+		function E.keybind(row, cfg)
+			local window = row._window
+			local function toKey(value)
+				if typeof(value) == "EnumItem" then return value end
+				if type(value) == "string" and value ~= "" then
+					local ok, key = pcall(function() return Enum.KeyCode[value] end)
+					if ok then return key end
 				end
 				return nil
 			end
 
-			local _of = {
+			local el = {
 				kind = "keybind",
-				_window = _oa,
-				name = tostring(_nZ.name or "Keybind"),
-				callback = _nZ.callback,
-				onChanged = _nZ.onChanged,
-				value = _ob(_nZ.value),
+				_window = window,
+				name = tostring(cfg.name or "Keybind"),
+				callback = cfg.callback,
+				onChanged = cfg.onChanged,
+				value = toKey(cfg.value),
 			}
-			_of._key = _of.value
-			if _of._key then _t.add(_of) end
+			el._key = el.value
+			if el._key then K.add(el) end
 
-			local _og, _oh = _jX(_nY)
-			_r.label(_og, {
+			local frame, sep = makeItem(row)
+			U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
 				Size = UDim2.new(0.5, -12, 1, 0),
-				Text = _of.name,
+				Text = el.name,
 				ZIndex = 2,
 			})
-			local _oi = _r.button(_og, {
+			local chip = U.button(frame, {
 				Name = "Key",
 				AnchorPoint = Vector2.new(1, 0.5),
 				Position = UDim2.new(1, -10, 0.5, 0),
 				Size = UDim2.fromOffset(86, 20),
 				BackgroundTransparency = 0,
-				BackgroundColor3 = _q.chip,
-				Text = _t.label(_of.value),
-				TextColor3 = _q.text,
+				BackgroundColor3 = T.chip,
+				Text = K.label(el.value),
+				TextColor3 = T.text,
 				TextSize = 11,
 				Font = Enum.Font.GothamMedium,
 				ZIndex = 3,
 			})
-			_r.corner(_oi, 6)
-			local _oj = _r.make("UIScale", { Scale = 1 }, _oi)
+			U.corner(chip, 6)
+			local chipScale = U.make("UIScale", { Scale = 1 }, chip)
 
-			function _of:_natural() return self.value end
-			function _of:_serialize() return self.value and self.value.Name or "" end
-			
-			function _of:_set(_ok)
-				_ok = _ob(_ok)
-				self.value = _ok
-				self._key = _ok
-				if _ok then _t.add(self) else _t.remove(self) end
-				_oi.Text = _t.label(_ok)
-				_oa._values[self.flag] = _ok
-				_oa:_changed()
-				if self.onChanged then _r.run(self.onChanged, _ok) end
+			function el:_natural() return self.value end
+			function el:_serialize() return self.value and self.value.Name or "" end
+			-- changing the key never runs the press callback
+			function el:_set(value)
+				value = toKey(value)
+				self.value = value
+				self._key = value
+				if value then K.add(self) else K.remove(self) end
+				chip.Text = K.label(value)
+				window._values[self.flag] = value
+				window:_changed()
+				if self.onChanged then U.run(self.onChanged, value) end
 			end
-			function _of:_load(_ol)
-				if type(_ol) ~= "string" then return false end
-				self:_set(_ol)
-				return false 
+			function el:_load(data)
+				if type(data) ~= "string" then return false end
+				self:_set(data)
+				return false -- nothing to fire: the callback is for presses
 			end
-			function _of:_fire() end
-			function _of:_onKey() _r.run(self.callback, self.value) end
+			function el:_fire() end
+			function el:_onKey() U.run(self.callback, self.value) end
 
-			local function _om()
-				if _oi.Parent then
-					_oi.Text = _t.label(_of.value)
-					_r.tween(_oi, 0.2, { BackgroundColor3 = _q.chip }, "soft")
+			local function restore()
+				if chip.Parent then
+					chip.Text = K.label(el.value)
+					U.tween(chip, 0.2, { BackgroundColor3 = T.chip, TextColor3 = T.text }, "soft")
 				end
 			end
-			_oi.MouseEnter:Connect(function()
-				if not _t.capturing then _r.tween(_oi, 0.15, { BackgroundColor3 = _q.chipHover }, "soft") end
+			chip.MouseEnter:Connect(function()
+				if not K.capturing then U.tween(chip, 0.15, { BackgroundColor3 = T.chipHover }, "soft") end
 			end)
-			_oi.MouseLeave:Connect(function()
-				if not _t.capturing then _r.tween(_oi, 0.2, { BackgroundColor3 = _q.chip }, "soft") end
+			chip.MouseLeave:Connect(function()
+				if not K.capturing then U.tween(chip, 0.2, { BackgroundColor3 = T.chip }, "soft") end
 			end)
-			_oi.InputBegan:Connect(function(_on)
-				if _r.isPress(_on) then _r.tween(_oj, 0.08, { Scale = 0.94 }, "press") end
+			chip.InputBegan:Connect(function(input)
+				if U.isPress(input) then U.tween(chipScale, 0.08, { Scale = 0.94 }, "press") end
 			end)
-			_oi.InputEnded:Connect(function(_oo)
-				if _r.isPress(_oo) then _r.tween(_oj, 0.3, { Scale = 1 }, "settle") end
+			chip.InputEnded:Connect(function(input)
+				if U.isPress(input) then U.tween(chipScale, 0.3, { Scale = 1 }, "settle") end
 			end)
-			_oi.Activated:Connect(function()
-				
-				_oi.Text = "..."
-				_r.tween(_oi, 0.15, { BackgroundColor3 = _q.green }, "fade")
-				_t.capture(function(_op)
-					if _op == Enum.KeyCode.Backspace then
-						_of:_set(nil)
-					elseif _op ~= Enum.KeyCode.Escape then
-						_of:_set(_op)
+			chip.Activated:Connect(function()
+				-- press a key to bind it: Backspace clears, Escape keeps the current one
+				chip.Text = "..."
+				U.tween(chip, 0.15, { BackgroundColor3 = T.green, TextColor3 = T.onAccent }, "fade")
+				K.capture(function(keyCode)
+					if keyCode == Enum.KeyCode.Backspace then
+						el:_set(nil)
+					elseif keyCode ~= Enum.KeyCode.Escape then
+						el:_set(keyCode)
 					end
-					_om()
-				end, _om)
+					restore()
+				end, restore)
 			end)
 
-			return _lJ(_nY, _of, _nZ, _og, _oh)
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.colorpicker(_oq, _or)
-			local _os = _oq._window
-			local _ot = 96
-			local _ou = 6
-			local _ov = _ou + _ot + 8
-			local _ow = 22
-			local _ox = _ov + _ow + 10
-			local _oy = _jW + _ox
+		----------------------------------------------------------------
+		-- Color picker (whole-number RGB, no alpha)
+		----------------------------------------------------------------
+		function E.colorpicker(row, cfg)
+			local window = row._window
+			local PICK_H = 96
+			local AREA_PAD = 6
+			local FIELDS_Y = AREA_PAD + PICK_H + 8
+			local FIELD_H = 22
+			local AREA_H = FIELDS_Y + FIELD_H + 10
+			local OPEN_H = ROW_H + AREA_H
 
-			local function _oz(_oA)
-				local _oB, _oC, _oD = _r.rgbOf(_oA)
-				return Color3.fromRGB(_oB, _oC, _oD)
+			local function quantize(color)
+				local r, g, b = U.rgbOf(color)
+				return Color3.fromRGB(r, g, b)
 			end
-			local function _oE(_oF)
-				if typeof(_oF) == "Color3" then return _oz(_oF) end
-				if type(_oF) == "table" and #_oF >= 3 then
+			local function toColor(value)
+				if typeof(value) == "Color3" then return quantize(value) end
+				if type(value) == "table" and #value >= 3 then
 					return Color3.fromRGB(
-						math.clamp(math.floor(tonumber(_oF[1]) or 0), 0, 255),
-						math.clamp(math.floor(tonumber(_oF[2]) or 0), 0, 255),
-						math.clamp(math.floor(tonumber(_oF[3]) or 0), 0, 255)
+						math.clamp(math.floor(tonumber(value[1]) or 0), 0, 255),
+						math.clamp(math.floor(tonumber(value[2]) or 0), 0, 255),
+						math.clamp(math.floor(tonumber(value[3]) or 0), 0, 255)
 					)
 				end
 				return nil
 			end
 
-			local _oG = {
+			local el = {
 				kind = "color",
-				_window = _os,
-				name = tostring(_or.name or "Color Picker"),
-				callback = _or.callback,
-				value = _oE(_or.color) or Color3.new(1, 1, 1),
+				_window = window,
+				name = tostring(cfg.name or "Color Picker"),
+				callback = cfg.callback,
+				value = toColor(cfg.color) or Color3.new(1, 1, 1),
 			}
-			local _oH, _oI, _oJ = _oG.value:ToHSV()
+			local hue, sat, val = el.value:ToHSV()
 
-			local _oK, _oL = _jX(_oq)
-			_oK.ClipsDescendants = true
-			local _oM = _kc(_oK)
-			_kf(_oK, _oM)
-			_r.label(_oK, {
+			local frame, sep = makeItem(row)
+			frame.ClipsDescendants = true
+			local hit = makeHit(frame)
+			makeHover(frame, hit)
+			U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
-				Size = UDim2.new(1, -70, 0, _jW),
-				Text = _oG.name,
+				Size = UDim2.new(1, -70, 0, ROW_H),
+				Text = el.name,
 				ZIndex = 2,
 			})
-			local _oN = _r.make("Frame", {
+			local swatch = U.make("Frame", {
 				AnchorPoint = Vector2.new(1, 0.5),
-				Position = UDim2.new(1, -12, 0, _jW / 2),
+				Position = UDim2.new(1, -12, 0, ROW_H / 2),
 				Size = UDim2.fromOffset(36, 16),
-				BackgroundColor3 = _oG.value,
+				BackgroundColor3 = el.value,
 				BorderSizePixel = 0,
 				ZIndex = 2,
-			}, _oK)
-			_r.corner(_oN, 5)
-			_r.stroke(_oN, _q.white, 0.8)
+			}, frame)
+			U.corner(swatch, 5)
+			U.stroke(swatch, T.white, 0.8)
 
-			
-			local _oO = _r.make("Frame", {
+			-- everything that opens lives in one clipped area under the row: while it is closed nothing of it shows
+			local area = U.make("Frame", {
 				Name = "Area",
-				Position = UDim2.fromOffset(0, _jW),
-				Size = UDim2.new(1, 0, 0, _ox),
+				Position = UDim2.fromOffset(0, ROW_H),
+				Size = UDim2.new(1, 0, 0, AREA_H),
 				BackgroundTransparency = 1,
 				ClipsDescendants = true,
 				Visible = false,
 				ZIndex = 2,
-			}, _oK)
+			}, frame)
 
-			
-			local _oP = _r.make("Frame", {
-				Position = UDim2.new(0, 12, 0, _ou),
-				Size = UDim2.new(1, -46, 0, _ot),
-				BackgroundColor3 = Color3.fromHSV(_oH, 1, 1),
+			-- the map: saturation across, brightness down
+			local map = U.make("Frame", {
+				Position = UDim2.new(0, 12, 0, AREA_PAD),
+				Size = UDim2.new(1, -46, 0, PICK_H),
+				BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
 				BorderSizePixel = 0,
 				ZIndex = 2,
-			}, _oO)
-			_r.corner(_oP, 6)
-			local _oQ = _r.make("Frame", {
+			}, area)
+			U.corner(map, 6)
+			local whiteLayer = U.make("Frame", {
 				Size = UDim2.fromScale(1, 1),
-				BackgroundColor3 = _q.white,
+				BackgroundColor3 = T.white,
 				BorderSizePixel = 0,
 				ZIndex = 3,
-			}, _oP)
-			_r.corner(_oQ, 6)
-			_r.make("UIGradient", {
+			}, map)
+			U.corner(whiteLayer, 6)
+			U.make("UIGradient", {
 				Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }),
-			}, _oQ)
-			local _oR = _r.make("Frame", {
+			}, whiteLayer)
+			local blackLayer = U.make("Frame", {
 				Size = UDim2.fromScale(1, 1),
 				BackgroundColor3 = Color3.new(0, 0, 0),
 				BorderSizePixel = 0,
 				ZIndex = 4,
-			}, _oP)
-			_r.corner(_oR, 6)
-			_r.make("UIGradient", {
+			}, map)
+			U.corner(blackLayer, 6)
+			U.make("UIGradient", {
 				Rotation = 90,
 				Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }),
-			}, _oR)
-			local _oS = _r.make("Frame", {
+			}, blackLayer)
+			local mapCursor = U.make("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Size = UDim2.fromOffset(10, 10),
 				BackgroundTransparency = 1,
 				ZIndex = 6,
-			}, _oP)
-			_r.corner(_oS, 5)
-			_r.stroke(_oS, _q.white, 0, 2)
+			}, map)
+			U.corner(mapCursor, 5)
+			U.stroke(mapCursor, T.white, 0, 2)
 
-			
-			local _oT = _r.make("Frame", {
+			-- the hue bar
+			local bar = U.make("Frame", {
 				AnchorPoint = Vector2.new(1, 0),
-				Position = UDim2.new(1, -12, 0, _ou),
-				Size = UDim2.fromOffset(14, _ot),
-				BackgroundColor3 = _q.white,
+				Position = UDim2.new(1, -12, 0, AREA_PAD),
+				Size = UDim2.fromOffset(14, PICK_H),
+				BackgroundColor3 = T.white,
 				BorderSizePixel = 0,
 				ZIndex = 2,
-			}, _oO)
-			_r.corner(_oT, 6)
-			local _oU = {}
-			for _oV = 0, 6 do
-				_oU[#_oU + 1] = ColorSequenceKeypoint.new(_oV / 6, Color3.fromHSV(math.min(_oV / 6, 0.9999), 1, 1))
+			}, area)
+			U.corner(bar, 6)
+			local keypoints = {}
+			for step = 0, 6 do
+				keypoints[#keypoints + 1] = ColorSequenceKeypoint.new(step / 6, Color3.fromHSV(math.min(step / 6, 0.9999), 1, 1))
 			end
-			_r.make("UIGradient", { Rotation = 90, Color = ColorSequence.new(_oU) }, _oT)
-			local _oW = _r.make("Frame", {
+			U.make("UIGradient", { Rotation = 90, Color = ColorSequence.new(keypoints) }, bar)
+			local barCursor = U.make("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Size = UDim2.fromOffset(20, 4),
-				BackgroundColor3 = _q.white,
+				BackgroundColor3 = T.white,
 				BorderSizePixel = 0,
 				ZIndex = 6,
-			}, _oT)
-			_r.corner(_oW, 2)
-			_r.stroke(_oW, Color3.new(0, 0, 0), 0.6, 1)
+			}, bar)
+			U.corner(barCursor, 2)
+			U.stroke(barCursor, Color3.new(0, 0, 0), 0.6, 1)
 
-			
-			local _oX = _r.make("Frame", {
-				Position = UDim2.new(0, 12, 0, _ov),
-				Size = UDim2.new(1, -24, 0, _ow),
+			-- R G B and hex
+			local fields = U.make("Frame", {
+				Position = UDim2.new(0, 12, 0, FIELDS_Y),
+				Size = UDim2.new(1, -24, 0, FIELD_H),
 				BackgroundTransparency = 1,
 				ZIndex = 2,
-			}, _oO)
-			_r.make("UIListLayout", {
+			}, area)
+			U.make("UIListLayout", {
 				FillDirection = Enum.FillDirection.Horizontal,
 				Padding = UDim.new(0, 6),
 				SortOrder = Enum.SortOrder.LayoutOrder,
-			}, _oX)
-			local _oY = {}
-			local function _oZ(_pa, _pb, _pc)
-				local _pd = _r.make("Frame", {
-					LayoutOrder = _pa,
-					Size = _pb,
-					BackgroundColor3 = _q.chip,
+			}, fields)
+			local boxes = {}
+			local function field(order, width, placeholder)
+				local chip = U.make("Frame", {
+					LayoutOrder = order,
+					Size = width,
+					BackgroundColor3 = T.chip,
 					BorderSizePixel = 0,
 					ZIndex = 2,
-				}, _oX)
-				_r.corner(_pd, 6)
-				return _r.make("TextBox", {
+				}, fields)
+				U.corner(chip, 6)
+				return U.make("TextBox", {
 					Size = UDim2.fromScale(1, 1),
 					BackgroundTransparency = 1,
 					ClearTextOnFocus = false,
 					Text = "",
-					PlaceholderText = _pc,
-					PlaceholderColor3 = _q.sub,
-					TextColor3 = _q.text,
+					PlaceholderText = placeholder,
+					PlaceholderColor3 = T.sub,
+					TextColor3 = T.text,
 					TextSize = 11,
 					Font = Enum.Font.GothamMedium,
 					ZIndex = 3,
-				}, _pd)
+				}, chip)
 			end
-			_oY.r = _oZ(1, UDim2.new(0.19, -5, 1, 0), "R")
-			_oY.g = _oZ(2, UDim2.new(0.19, -5, 1, 0), "G")
-			_oY.b = _oZ(3, UDim2.new(0.19, -5, 1, 0), "B")
-			_oY.hex = _oZ(4, UDim2.new(0.43, -5, 1, 0), "#RRGGBB")
+			boxes.r = field(1, UDim2.new(0.19, -5, 1, 0), "R")
+			boxes.g = field(2, UDim2.new(0.19, -5, 1, 0), "G")
+			boxes.b = field(3, UDim2.new(0.19, -5, 1, 0), "B")
+			boxes.hex = field(4, UDim2.new(0.43, -5, 1, 0), "#RRGGBB")
 
-			local function _pe()
-				local _pf, _pg, _ph = _r.rgbOf(_oG.value)
-				_oN.BackgroundColor3 = _oG.value
-				_oP.BackgroundColor3 = Color3.fromHSV(_oH, 1, 1)
-				_oS.Position = UDim2.fromScale(_oI, 1 - _oJ)
-				_oW.Position = UDim2.fromScale(0.5, _oH)
-				_oY.r.Text, _oY.g.Text, _oY.b.Text = tostring(_pf), tostring(_pg), tostring(_ph)
-				_oY.hex.Text = string.format("#%02X%02X%02X", _pf, _pg, _ph)
+			local function paint()
+				local r, g, b = U.rgbOf(el.value)
+				swatch.BackgroundColor3 = el.value
+				map.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
+				mapCursor.Position = UDim2.fromScale(sat, 1 - val)
+				barCursor.Position = UDim2.fromScale(0.5, hue)
+				boxes.r.Text, boxes.g.Text, boxes.b.Text = tostring(r), tostring(g), tostring(b)
+				boxes.hex.Text = string.format("#%02X%02X%02X", r, g, b)
 			end
 
-			
-			local function _pi(_pj)
-				local _pk = _oz(Color3.fromHSV(_oH, _oI, _oJ))
-				_pe()
-				if _pk == _oG.value then return end
-				_oG.value = _pk
-				_pe()
-				_os._values[_oG.flag] = _pk
-				_os:_changed()
-				if not _pj then _r.run(_oG.callback, _pk) end
+			-- takes the current hue / saturation / value and publishes the color if it changed
+			local function commit(quiet)
+				local color = quantize(Color3.fromHSV(hue, sat, val))
+				paint()
+				if color == el.value then return end
+				el.value = color
+				paint()
+				window._values[el.flag] = color
+				window:_changed()
+				if not quiet then U.run(el.callback, color) end
 			end
-			_pe()
+			paint()
 
-			function _oG:_natural() return self.value end
-			function _oG:_serialize()
-				local _pl, _pm, _pn = _r.rgbOf(self.value)
-				return { _pl, _pm, _pn }
+			function el:_natural() return self.value end
+			function el:_serialize()
+				local r, g, b = U.rgbOf(self.value)
+				return { r, g, b }
 			end
-			function _oG:_set(_po, _pp)
-				local _pq = _oE(_po)
-				if not _pq then return end
-				local _pr, _ps, _pt = _pq:ToHSV()
-				if _ps > 0 and _pt > 0 then _oH = _pr end
-				_oI, _oJ = _ps, _pt
-				_oG.value = _pq
-				_pe()
-				_os._values[self.flag] = _oG.value
-				_os:_changed()
-				if not _pp then _r.run(self.callback, _oG.value) end
+			function el:_set(value, quiet)
+				local color = toColor(value)
+				if not color then return end
+				local h, s, v = color:ToHSV()
+				if s > 0 and v > 0 then hue = h end
+				sat, val = s, v
+				el.value = color
+				paint()
+				window._values[self.flag] = el.value
+				window:_changed()
+				if not quiet then U.run(self.callback, el.value) end
 			end
-			function _oG:_load(_pu)
-				if not _oE(_pu) then return false end
-				self:_set(_pu, true)
+			function el:_load(data)
+				if not toColor(data) then return false end
+				self:_set(data, true)
 				return true
 			end
-			function _oG:_fire() _r.run(self.callback, self.value) end
+			function el:_fire() U.run(self.callback, self.value) end
 
-			
-			local function _pv(_pw, _px)
-				local _py = _r.pointerY(_pw, _px)
-				_oI = math.clamp((_pw.Position.X - _oP.AbsolutePosition.X) / math.max(1, _oP.AbsoluteSize.X), 0, 1)
-				_oJ = 1 - math.clamp((_py - _oP.AbsolutePosition.Y) / math.max(1, _oP.AbsoluteSize.Y), 0, 1)
-				_pi(false)
+			-- the pointer is turned into a position inside the map / bar (see U.insetMode for the height)
+			local function place(input, withInset)
+				local y = U.pointerY(input, withInset)
+				sat = math.clamp((input.Position.X - map.AbsolutePosition.X) / math.max(1, map.AbsoluteSize.X), 0, 1)
+				val = 1 - math.clamp((y - map.AbsolutePosition.Y) / math.max(1, map.AbsoluteSize.Y), 0, 1)
+				commit(false)
 			end
-			local function _pz(_pA, _pB)
-				local _pC = _r.pointerY(_pA, _pB)
-				_oH = math.clamp((_pC - _oT.AbsolutePosition.Y) / math.max(1, _oT.AbsoluteSize.Y), 0, 0.9999)
-				_pi(false)
+			local function placeHue(input, withInset)
+				local y = U.pointerY(input, withInset)
+				hue = math.clamp((y - bar.AbsolutePosition.Y) / math.max(1, bar.AbsoluteSize.Y), 0, 0.9999)
+				commit(false)
 			end
-			_oP.InputBegan:Connect(function(_pD)
-				if not _r.isPress(_pD) then return end
-				local _pE = _r.insetMode(_pD, _oP)
-				local _pG = _s.begin(_pD, function(_pF) _pv(_pF, _pE) end, nil, _oq._tab._page)
-				if _pG then _pv(_pD, _pE) end
+			map.InputBegan:Connect(function(input)
+				if not U.isPress(input) then return end
+				local withInset = U.insetMode(input, map)
+				local started = D.begin(input, function(moved) place(moved, withInset) end, nil, row._tab._page)
+				if started then place(input, withInset) end
 			end)
-			_oT.InputBegan:Connect(function(_pH)
-				if not _r.isPress(_pH) then return end
-				local _pI = _r.insetMode(_pH, _oT)
-				local _pK = _s.begin(_pH, function(_pJ) _pz(_pJ, _pI) end, nil, _oq._tab._page)
-				if _pK then _pz(_pH, _pI) end
+			bar.InputBegan:Connect(function(input)
+				if not U.isPress(input) then return end
+				local withInset = U.insetMode(input, bar)
+				local started = D.begin(input, function(moved) placeHue(moved, withInset) end, nil, row._tab._page)
+				if started then placeHue(input, withInset) end
 			end)
 
-			local function _pL()
-				local _pM, _pN, _pO = tonumber(_oY.r.Text), tonumber(_oY.g.Text), tonumber(_oY.b.Text)
-				if _pM and _pN and _pO then
-					_oG:_set(Color3.fromRGB(
-						math.clamp(math.floor(_pM), 0, 255), math.clamp(math.floor(_pN), 0, 255), math.clamp(math.floor(_pO), 0, 255)
+			local function typed()
+				local r, g, b = tonumber(boxes.r.Text), tonumber(boxes.g.Text), tonumber(boxes.b.Text)
+				if r and g and b then
+					el:_set(Color3.fromRGB(
+						math.clamp(math.floor(r), 0, 255), math.clamp(math.floor(g), 0, 255), math.clamp(math.floor(b), 0, 255)
 					))
 				else
-					_pe()
+					paint()
 				end
 			end
-			_oY.r.FocusLost:Connect(_pL)
-			_oY.g.FocusLost:Connect(_pL)
-			_oY.b.FocusLost:Connect(_pL)
-			_oY.hex.FocusLost:Connect(function()
-				local _pP, _pQ, _pR = _oY.hex.Text:match("^#?(%x%x)(%x%x)(%x%x)$")
-				if _pP then
-					_oG:_set(Color3.fromRGB(tonumber(_pP, 16), tonumber(_pQ, 16), tonumber(_pR, 16)))
+			boxes.r.FocusLost:Connect(typed)
+			boxes.g.FocusLost:Connect(typed)
+			boxes.b.FocusLost:Connect(typed)
+			boxes.hex.FocusLost:Connect(function()
+				local r, g, b = boxes.hex.Text:match("^#?(%x%x)(%x%x)(%x%x)$")
+				if r then
+					el:_set(Color3.fromRGB(tonumber(r, 16), tonumber(g, 16), tonumber(b, 16)))
 				else
-					_pe()
+					paint()
 				end
 			end)
 
-			local _pS = false
-			local _pT = 0
-			_oM.Activated:Connect(function()
-				_pS = not _pS
-				_pT += 1
-				local _pU = _pT
-				if _pS then _oO.Visible = true end
-				_r.tween(_oK, 0.35, { Size = UDim2.new(1, 0, 0, _pS and _oy or _jW) }, "morph")
-				if not _pS then
+			local open = false
+			local token = 0
+			hit.Activated:Connect(function()
+				open = not open
+				token += 1
+				local mine = token
+				if open then area.Visible = true end
+				U.tween(frame, 0.35, { Size = UDim2.new(1, 0, 0, open and OPEN_H or ROW_H) }, "morph")
+				if not open then
 					task.delay(0.55, function()
-						if _pT == _pU then _oO.Visible = false end
+						if token == mine then area.Visible = false end
 					end)
 				end
 			end)
 
-			return _lJ(_oq, _oG, _or, _oK, _oL)
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.playerdd(_pV, _pW)
-			local _pX = _pV._window
-			local _pY = _pW.excludeSelf == true
+		----------------------------------------------------------------
+		-- Player dropdown: a dropdown whose options are the players in the server (it follows them joining / leaving)
+		----------------------------------------------------------------
+		function E.playerdd(row, cfg)
+			local window = row._window
+			local excludeSelf = cfg.excludeSelf == true
 
-			local function _pZ(_qa)
-				local _qb = {}
-				for _qc, _qd in ipairs(_a:GetPlayers()) do
-					if _qd ~= _qa and not (_pY and _qd == _a.LocalPlayer) then
-						_qb[#_qb + 1] = _qd.Name
+			local function names(leaving)
+				local list = {}
+				for _, player in ipairs(Players:GetPlayers()) do
+					if player ~= leaving and not (excludeSelf and player == Players.LocalPlayer) then
+						list[#list + 1] = player.Name
 					end
 				end
-				table.sort(_qb, function(_qe, _qf) return _qe:lower() < _qf:lower() end)
-				return _qb
+				table.sort(list, function(a, b) return a:lower() < b:lower() end)
+				return list
 			end
 
-			local _qg = {}
-			for _qh, _qi in pairs(_pW) do _qg[_qh] = _qi end
-			_qg.options = _pZ()
-			local _qj = {}
-			_qg._out = _qj
-			local _qk = _w.dropdown(_pV, _qg)
-			local _ql = _qj.el
+			local config = {}
+			for key, value in pairs(cfg) do config[key] = value end
+			config.options = names()
+			local out = {}
+			config._out = out
+			local handle = E.dropdown(row, config)
+			local el = out.el
 
-			local function _qm(_qn)
-				if _pX._unloaded or not _ql._frame.Parent then return end
-				local _qo = #_ql.selected
-				_ql:_setOptions(_pZ(_qn))
-				
-				if #_ql.selected ~= _qo then
-					_ql:_set(_ql.multi and _r.copyList(_ql.selected) or _ql.selected[1])
+			local function refresh(leaving)
+				if window._unloaded or not el._frame.Parent then return end
+				local before = #el.selected
+				el:_setOptions(names(leaving))
+				-- a player that was selected and left: the callback hears about the new choice
+				if #el.selected ~= before then
+					el:_set(el.multi and U.copyList(el.selected) or el.selected[1])
 				end
 			end
-			_pX._conns[#_pX._conns + 1] = _a.PlayerAdded:Connect(function() _qm() end)
-			_pX._conns[#_pX._conns + 1] = _a.PlayerRemoving:Connect(function(_qp) _qm(_qp) end)
-			return _qk
+			window._conns[#window._conns + 1] = Players.PlayerAdded:Connect(function() refresh() end)
+			window._conns[#window._conns + 1] = Players.PlayerRemoving:Connect(function(leaving) refresh(leaving) end)
+			return handle
 		end
 
-		
-		
-		
-		function _w.graph(_qq, _qr)
-			local _qs = _qq._window
-			local _qt = 100
-			local _qu, _qv = tonumber(_qr.minX) or 0, tonumber(_qr.maxX) or 100
-			local _qw, _qx = tonumber(_qr.minY) or 0, tonumber(_qr.maxY) or 100
-			if _qv <= _qu then _qv = _qu + 1 end
-			if _qx <= _qw then _qx = _qw + 1 end
-			local _qy = tonumber(_qr.increment) or 1
-			if _qy <= 0 then _qy = 1 end
-			local _qz = _r.decimalsOf(_qy)
+		----------------------------------------------------------------
+		-- Graph: a 2D slider. Drag the dot, or type X and Y in the top right.
+		----------------------------------------------------------------
+		function E.graph(row, cfg)
+			local window = row._window
+			local PLOT_H = 100
+			local minX, maxX = tonumber(cfg.minX) or 0, tonumber(cfg.maxX) or 100
+			local minY, maxY = tonumber(cfg.minY) or 0, tonumber(cfg.maxY) or 100
+			if maxX <= minX then maxX = minX + 1 end
+			if maxY <= minY then maxY = minY + 1 end
+			local increment = tonumber(cfg.increment) or 1
+			if increment <= 0 then increment = 1 end
+			local decimals = U.decimalsOf(increment)
 
-			local function _qA(_qB, _qC, _qD)
-				_qB = math.clamp(_qB, _qC, _qD)
-				local _qE = math.floor((_qB - _qC) / _qy + 0.5)
-				_qB = _qC + _qE * _qy
-				_qB = tonumber(string.format("%." .. _qz .. "f", _qB)) or _qB
-				return math.clamp(_qB, _qC, _qD)
+			local function snap(value, low, high)
+				value = math.clamp(value, low, high)
+				local steps = math.floor((value - low) / increment + 0.5)
+				value = low + steps * increment
+				value = tonumber(string.format("%." .. decimals .. "f", value)) or value
+				return math.clamp(value, low, high)
 			end
-			
-			local function _qF(_qG)
-				if type(_qG) ~= "table" then return nil end
-				local _qH = tonumber(_qG[1] or _qG.x)
-				local _qI = tonumber(_qG[2] or _qG.y)
-				if not (_qH and _qI) then return nil end
-				return _qA(_qH, _qu, _qv), _qA(_qI, _qw, _qx)
+			-- { x, y } (or { x = , y = }) -> snapped x, y
+			local function pair(value)
+				if type(value) ~= "table" then return nil end
+				local x = tonumber(value[1] or value.x)
+				local y = tonumber(value[2] or value.y)
+				if not (x and y) then return nil end
+				return snap(x, minX, maxX), snap(y, minY, maxY)
 			end
 
-			local _qJ, _qK = _qF(_qr.value)
-			local _qL = {
+			local startX, startY = pair(cfg.value)
+			local el = {
 				kind = "graph",
-				_window = _qs,
-				name = tostring(_qr.name or "Graph"),
-				callback = _qr.callback,
-				x = _qJ or _qu,
-				y = _qK or _qw,
+				_window = window,
+				name = tostring(cfg.name or "Graph"),
+				callback = cfg.callback,
+				x = startX or minX,
+				y = startY or minY,
 			}
 
-			local _qM, _qN = _jX(_qq, _jW + 6 + _qt + 10)
-			_r.label(_qM, {
+			local frame, sep = makeItem(row, ROW_H + 6 + PLOT_H + 10)
+			U.label(frame, {
 				Name = "Name",
 				Position = UDim2.fromOffset(12, 0),
-				Size = UDim2.new(1, -(12 + 66 + 6 + 66 + 10 + 6), 0, _jW),
-				Text = _qL.name,
+				Size = UDim2.new(1, -(12 + 66 + 6 + 66 + 10 + 6), 0, ROW_H),
+				Text = el.name,
 				ZIndex = 2,
 			})
 
-			
-			local function _qO(_qP, _qQ)
-				local _qR = _r.make("Frame", {
+			-- X and Y boxes, top right (typing in them moves the dot)
+			local function axisBox(letter, offset)
+				local chip = U.make("Frame", {
 					AnchorPoint = Vector2.new(1, 0.5),
-					Position = UDim2.new(1, -_qQ, 0, _jW / 2),
+					Position = UDim2.new(1, -offset, 0, ROW_H / 2),
 					Size = UDim2.fromOffset(66, 20),
-					BackgroundColor3 = _q.chip,
+					BackgroundColor3 = T.chip,
 					BorderSizePixel = 0,
 					ZIndex = 3,
-				}, _qM)
-				_r.corner(_qR, 6)
-				local _qS = _r.stroke(_qR, _q.green, 1)
-				_r.label(_qR, {
+				}, frame)
+				U.corner(chip, 6)
+				local ring = U.stroke(chip, T.green, 1)
+				U.label(chip, {
 					Position = UDim2.fromOffset(7, 0),
 					Size = UDim2.fromOffset(10, 20),
-					Text = _qP,
+					Text = letter,
 					TextSize = 10,
-					TextColor3 = _q.sub,
+					TextColor3 = T.sub,
 					ZIndex = 4,
 				})
-				local _qT = _r.make("TextBox", {
+				local box = U.make("TextBox", {
 					Position = UDim2.fromOffset(18, 0),
 					Size = UDim2.new(1, -22, 1, 0),
 					BackgroundTransparency = 1,
 					ClearTextOnFocus = false,
 					Text = "",
-					TextColor3 = _q.text,
+					TextColor3 = T.text,
 					TextSize = 11,
 					Font = Enum.Font.GothamMedium,
 					TextXAlignment = Enum.TextXAlignment.Left,
 					ClipsDescendants = true,
 					ZIndex = 4,
-				}, _qR)
-				_qT.Focused:Connect(function() _r.tween(_qS, 0.15, { Transparency = 0.2 }, "fade") end)
-				_qT.FocusLost:Connect(function() _r.tween(_qS, 0.2, { Transparency = 1 }, "fade") end)
-				return _qT
+				}, chip)
+				box.Focused:Connect(function() U.tween(ring, 0.15, { Transparency = 0.2 }, "fade") end)
+				box.FocusLost:Connect(function() U.tween(ring, 0.2, { Transparency = 1 }, "fade") end)
+				return box
 			end
-			local _qU = _qO("X", 10 + 66 + 6)
-			local _qV = _qO("Y", 10)
+			local xBox = axisBox("X", 10 + 66 + 6)
+			local yBox = axisBox("Y", 10)
 
-			
-			local _qW = _r.make("Frame", {
+			-- the big box with the crosshair
+			local plot = U.make("Frame", {
 				Name = "Plot",
-				Position = UDim2.fromOffset(10, _jW + 4),
-				Size = UDim2.new(1, -20, 0, _qt),
-				BackgroundColor3 = _q.panel,
+				Position = UDim2.fromOffset(10, ROW_H + 4),
+				Size = UDim2.new(1, -20, 0, PLOT_H),
+				BackgroundColor3 = T.panel,
 				BorderSizePixel = 0,
 				ClipsDescendants = true,
 				ZIndex = 2,
-			}, _qM)
-			_r.corner(_qW, 6)
-			_r.stroke(_qW, _q.white, 0.93)
-			
-			local _qX = _r.make("Frame", {
+			}, frame)
+			U.corner(plot, 6)
+			U.stroke(plot, T.white, 0.93)
+			-- the dot moves inside this field (a little inset, so the dot never gets cut off at the edges)
+			local field = U.make("Frame", {
 				Name = "Field",
 				Position = UDim2.fromOffset(9, 9),
 				Size = UDim2.new(1, -18, 1, -18),
 				BackgroundTransparency = 1,
 				ZIndex = 3,
-			}, _qW)
-			local _qY = _r.make("Frame", {
+			}, plot)
+			local vLine = U.make("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0),
 				Size = UDim2.new(0, 1, 1, 18),
-				BackgroundColor3 = _q.white,
+				BackgroundColor3 = T.white,
 				BackgroundTransparency = 0.6,
 				BorderSizePixel = 0,
 				ZIndex = 3,
-			}, _qX)
-			local _qZ = _r.make("Frame", {
+			}, field)
+			local hLine = U.make("Frame", {
 				AnchorPoint = Vector2.new(0, 0.5),
 				Size = UDim2.new(1, 18, 0, 1),
-				BackgroundColor3 = _q.white,
+				BackgroundColor3 = T.white,
 				BackgroundTransparency = 0.6,
 				BorderSizePixel = 0,
 				ZIndex = 3,
-			}, _qX)
-			local _ra = _r.make("Frame", {
+			}, field)
+			local dot = U.make("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Size = UDim2.fromOffset(12, 12),
-				BackgroundColor3 = _q.green,
+				BackgroundColor3 = T.green,
 				BorderSizePixel = 0,
 				ZIndex = 5,
-			}, _qX)
-			_r.corner(_ra, UDim.new(1, 0))
-			_r.stroke(_ra, _q.white, 0.4, 1)
+			}, field)
+			U.corner(dot, UDim.new(1, 0))
+			U.stroke(dot, T.white, 0.4, 1)
 
-			local function _rb()
-				local _rc = (_qL.x - _qu) / (_qv - _qu)
-				local _rd = 1 - (_qL.y - _qw) / (_qx - _qw)
-				_ra.Position = UDim2.fromScale(_rc, _rd)
-				_qY.Position = UDim2.new(_rc, 0, 0, -9)
-				_qZ.Position = UDim2.new(0, -9, _rd, 0)
-				_qU.Text = string.format("%." .. _qz .. "f", _qL.x)
-				_qV.Text = string.format("%." .. _qz .. "f", _qL.y)
+			local function render()
+				local fx = (el.x - minX) / (maxX - minX)
+				local fy = 1 - (el.y - minY) / (maxY - minY)
+				dot.Position = UDim2.fromScale(fx, fy)
+				vLine.Position = UDim2.new(fx, 0, 0, -9)
+				hLine.Position = UDim2.new(0, -9, fy, 0)
+				xBox.Text = string.format("%." .. decimals .. "f", el.x)
+				yBox.Text = string.format("%." .. decimals .. "f", el.y)
 			end
-			_rb()
+			render()
 
-			function _qL:_natural() return { self.x, self.y } end
-			function _qL:_serialize() return { self.x, self.y } end
-			function _qL:_set(_re, _rf)
-				local _rg, _rh = _qF(_re)
-				if not _rg or (_rg == self.x and _rh == self.y) then
-					_rb()
+			function el:_natural() return { self.x, self.y } end
+			function el:_serialize() return { self.x, self.y } end
+			function el:_set(value, quiet)
+				local x, y = pair(value)
+				if not x or (x == self.x and y == self.y) then
+					render()
 					return
 				end
-				self.x, self.y = _rg, _rh
-				_rb()
-				_qs._values[self.flag] = { _rg, _rh }
-				_qs:_changed()
-				if not _rf then _r.run(self.callback, _rg, _rh) end
+				self.x, self.y = x, y
+				render()
+				window._values[self.flag] = { x, y }
+				window:_changed()
+				if not quiet then U.run(self.callback, x, y) end
 			end
-			function _qL:_load(_ri)
-				if not _qF(_ri) then return false end
-				self:_set(_ri, true)
+			function el:_load(data)
+				if not pair(data) then return false end
+				self:_set(data, true)
 				return true
 			end
-			function _qL:_fire() _r.run(self.callback, self.x, self.y) end
+			function el:_fire() U.run(self.callback, self.x, self.y) end
 
-			local function _rj()
-				_qL:_set({ tonumber(_qU.Text) or _qL.x, tonumber(_qV.Text) or _qL.y })
+			local function typed()
+				el:_set({ tonumber(xBox.Text) or el.x, tonumber(yBox.Text) or el.y })
 			end
-			_qU.FocusLost:Connect(_rj)
-			_qV.FocusLost:Connect(_rj)
+			xBox.FocusLost:Connect(typed)
+			yBox.FocusLost:Connect(typed)
 
-			
-			local function _rk(_rl, _rm)
-				local _rn = _r.pointerY(_rl, _rm)
-				local _ro = math.clamp((_rl.Position.X - _qX.AbsolutePosition.X) / math.max(1, _qX.AbsoluteSize.X), 0, 1)
-				local _rp = math.clamp((_rn - _qX.AbsolutePosition.Y) / math.max(1, _qX.AbsoluteSize.Y), 0, 1)
-				_qL:_set({ _qu + (_qv - _qu) * _ro, _qw + (_qx - _qw) * (1 - _rp) })
+			-- the pointer becomes a spot in the field (see U.insetMode for the height)
+			local function place(input, withInset)
+				local y = U.pointerY(input, withInset)
+				local fx = math.clamp((input.Position.X - field.AbsolutePosition.X) / math.max(1, field.AbsoluteSize.X), 0, 1)
+				local fy = math.clamp((y - field.AbsolutePosition.Y) / math.max(1, field.AbsoluteSize.Y), 0, 1)
+				el:_set({ minX + (maxX - minX) * fx, minY + (maxY - minY) * (1 - fy) })
 			end
-			_qW.InputBegan:Connect(function(_rq)
-				if not _r.isPress(_rq) then return end
-				local _rr = _r.insetMode(_rq, _qX)
-				local _rt = _s.begin(_rq, function(_rs)
-					_rk(_rs, _rr)
+			plot.InputBegan:Connect(function(input)
+				if not U.isPress(input) then return end
+				local withInset = U.insetMode(input, field)
+				local started = D.begin(input, function(moved)
+					place(moved, withInset)
 				end, function()
-					_r.tween(_ra, 0.2, { Size = UDim2.fromOffset(12, 12) }, "glide")
-				end, _qq._tab._page)
-				if not _rt then return end
-				_r.tween(_ra, 0.15, { Size = UDim2.fromOffset(16, 16) }, "glide")
-				_rk(_rq, _rr)
+					U.tween(dot, 0.2, { Size = UDim2.fromOffset(12, 12) }, "glide")
+				end, row._tab._page)
+				if not started then return end
+				U.tween(dot, 0.15, { Size = UDim2.fromOffset(16, 16) }, "glide")
+				place(input, withInset)
 			end)
 
-			return _lJ(_qq, _qL, _qr, _qM, _qN)
+			return finish(row, el, cfg, frame, sep)
 		end
 
-		
-		
-		
-		function _w.divider(_ru, _rv)
-			_rv = _rv or {}
-			local _rw = tostring(_rv.text or "")
-			local _rx = _r.make("Frame", {
+		----------------------------------------------------------------
+		-- Divider (a line, with a word in the middle if you give it one)
+		----------------------------------------------------------------
+		function E.divider(row, cfg)
+			cfg = cfg or {}
+			local text = tostring(cfg.text or "")
+			local frame = U.make("Frame", {
 				Name = "Divider",
 				Size = UDim2.new(1, 0, 0, 11),
 				BackgroundTransparency = 1,
-			}, _ru._frame)
-			local _ry = _r.make("Frame", { BackgroundColor3 = _q.line, BorderSizePixel = 0 }, _rx)
-			local _rz = _r.make("Frame", { BackgroundColor3 = _q.line, BorderSizePixel = 0 }, _rx)
-			local _rA = _r.label(_rx, {
+			}, row._frame)
+			local left = U.make("Frame", { BackgroundColor3 = T.line, BorderSizePixel = 0 }, frame)
+			local right = U.make("Frame", { BackgroundColor3 = T.line, BorderSizePixel = 0 }, frame)
+			local label = U.label(frame, {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromOffset(10, 11),
-				Text = _rw,
+				Text = text,
 				TextSize = 10,
-				TextColor3 = _q.sub,
+				TextColor3 = T.sub,
 				TextXAlignment = Enum.TextXAlignment.Center,
 				TextTruncate = Enum.TextTruncate.None,
 			})
 
-			local function _rB()
-				if _rw == "" then
-					_rA.Visible = false
-					_rz.Visible = false
-					_ry.AnchorPoint = Vector2.new(0, 0.5)
-					_ry.Position = UDim2.new(0, 12, 0.5, 0)
-					_ry.Size = UDim2.new(1, -24, 0, 1)
+			local function layout()
+				if text == "" then
+					label.Visible = false
+					right.Visible = false
+					left.AnchorPoint = Vector2.new(0, 0.5)
+					left.Position = UDim2.new(0, 12, 0.5, 0)
+					left.Size = UDim2.new(1, -24, 0, 1)
 					return
 				end
-				_rA.Visible = true
-				_rz.Visible = true
-				local _rC = _rx.AbsoluteSize.X
-				local _rD = _rA.TextBounds.X
-				_rA.Size = UDim2.fromOffset(_rD + 4, 11)
-				local _rE = math.max(0, (_rC - 24 - _rD - 20) / 2)
-				_ry.AnchorPoint = Vector2.new(0, 0.5)
-				_ry.Position = UDim2.new(0, 12, 0.5, 0)
-				_ry.Size = UDim2.fromOffset(_rE, 1)
-				_rz.AnchorPoint = Vector2.new(1, 0.5)
-				_rz.Position = UDim2.new(1, -12, 0.5, 0)
-				_rz.Size = UDim2.fromOffset(_rE, 1)
+				label.Visible = true
+				right.Visible = true
+				local width = frame.AbsoluteSize.X
+				local textWidth = label.TextBounds.X
+				label.Size = UDim2.fromOffset(textWidth + 4, 11)
+				local side = math.max(0, (width - 24 - textWidth - 20) / 2)
+				left.AnchorPoint = Vector2.new(0, 0.5)
+				left.Position = UDim2.new(0, 12, 0.5, 0)
+				left.Size = UDim2.fromOffset(side, 1)
+				right.AnchorPoint = Vector2.new(1, 0.5)
+				right.Position = UDim2.new(1, -12, 0.5, 0)
+				right.Size = UDim2.fromOffset(side, 1)
 			end
-			_rx:GetPropertyChangedSignal("AbsoluteSize"):Connect(_rB)
-			_rA:GetPropertyChangedSignal("TextBounds"):Connect(_rB)
-			_rB()
+			frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+			label:GetPropertyChangedSignal("TextBounds"):Connect(layout)
+			layout()
 
-			local _rF = { kind = "divider", frame = _rx }
-			_ru:_add(_rF)
-			return _ru:_handle(_rF)
+			local item = { kind = "divider", frame = frame }
+			row:_add(item)
+			return row:_handle(item)
 		end
 
-		
-		
-		
-		function _w.section(_rG, _rH)
-			_rH = _rH or {}
-			local _rI = tostring(_rH.name or "Section")
-			local _rJ = _r.make("Frame", {
+		----------------------------------------------------------------
+		-- Section (the small heading above a box)
+		----------------------------------------------------------------
+		function E.section(row, cfg)
+			cfg = cfg or {}
+			local name = tostring(cfg.name or "Section")
+			local frame = U.make("Frame", {
 				Name = "Section",
 				Size = UDim2.new(1, 0, 0, 24),
 				BackgroundTransparency = 1,
-			}, _rG._frame)
-			local _rK = 6
-			if _r.hasIcon(_rH.icon) then
-				_r.make("ImageLabel", {
+			}, row._frame)
+			local x = 6
+			if U.hasIcon(cfg.icon) then
+				U.make("ImageLabel", {
 					AnchorPoint = Vector2.new(0, 1),
 					Position = UDim2.new(0, 6, 1, -3),
 					Size = UDim2.fromOffset(12, 12),
 					BackgroundTransparency = 1,
-					Image = _r.assetUrl(_rH.icon),
-					ImageColor3 = _q.sub,
+					Image = U.assetUrl(cfg.icon),
+					ImageColor3 = T.sub,
 					ScaleType = Enum.ScaleType.Fit,
-				}, _rJ)
-				_rK = 26
+				}, frame)
+				x = 26
 			end
-			_r.label(_rJ, {
+			U.label(frame, {
 				AnchorPoint = Vector2.new(0, 1),
-				Position = UDim2.new(0, _rK, 1, -2),
-				Size = UDim2.new(1, -(_rK + 6), 0, 18),
-				Text = _rI,
+				Position = UDim2.new(0, x, 1, -2),
+				Size = UDim2.new(1, -(x + 6), 0, 18),
+				Text = name,
 				TextSize = 11,
-				TextColor3 = _q.sub,
+				TextColor3 = T.sub,
 			})
-			_rG._lastSection = _rI
-			local _rL = { kind = "section", frame = _rJ }
-			_rG:_add(_rL)
-			return _rG:_handle(_rL)
+			row._lastSection = name
+			local item = { kind = "section", frame = frame }
+			row:_add(item)
+			return row:_handle(item)
 		end
 	end
 
-	
-	
-	
-	local _rM, _rN, _rO = {}, {}, {}
-	_rM.__index = _rM
-	_rN.__index = _rN
-	_rO.__index = _rO
+	----------------------------------------------------------------
+	-- Rows, tabs and the window object
+	----------------------------------------------------------------
+	local Row, Tab, Window = {}, {}, {}
+	Row.__index = Row
+	Tab.__index = Tab
+	Window.__index = Window
 
-	local _rP = {
+	local COMPONENTS = {
 		"CreateSection", "CreateToggle", "CreateButton", "CreateSlider", "CreateDropdown",
 		"CreateInput", "CreateKeybind", "CreateColorPicker", "CreateDivider", "CreatePlayerDD", "CreateGraph",
 	}
 
-	
-	
+	-- Row: one of the two scrolling columns. Components that follow each other form one box; a section or a
+	-- standalone divider breaks the box.
 	do
-		local function _rQ(_rR)
-			local _rS = _r.make("Frame", {
+		local function makeCard(parent)
+			local card = U.make("Frame", {
 				Name = "Card",
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
-				BackgroundColor3 = _q.card,
-				BackgroundTransparency = _q.alpha,
+				BackgroundColor3 = T.card,
+				BackgroundTransparency = T.alpha,
 				BorderSizePixel = 0,
-			}, _rR)
-			_r.corner(_rS, 8)
-			_r.rim(_rS, 0.9, 0.96, true)
-			_r.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, _rS)
-			
-			_r.make("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2) }, _rS)
-			return _rS
+			}, parent)
+			U.corner(card, 8)
+			U.rim(card, 0.9, 0.96, true)
+			U.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, card)
+			-- a little air above the first row and below the last
+			U.make("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2) }, card)
+			return card
 		end
 
-		function _rM:_add(_rT)
-			local _rU = self._insertAfter
-			local _rV = _rU and table.find(self._items, _rU)
-			if _rV then
-				table.insert(self._items, _rV + 1, _rT)
+		function Row:_add(item)
+			local after = self._insertAfter
+			local index = after and table.find(self._items, after)
+			if index then
+				table.insert(self._items, index + 1, item)
 			else
-				self._items[#self._items + 1] = _rT
+				self._items[#self._items + 1] = item
 			end
 			self:_queueLayout()
 		end
 
-		function _rM:_queueLayout()
+		function Row:_queueLayout()
 			if self._queued then return end
 			self._queued = true
 			task.defer(function()
@@ -3435,934 +3487,946 @@ local _AS = (function()
 			end)
 		end
 
-		function _rM:_layout()
-			
-			local _rW = {}
-			for _rX, _rY in ipairs(self._items) do
-				if _rY.gone then
-					_rY.frame.Parent = self._frame
-					_rY.frame.LayoutOrder = 0
+		function Row:_layout()
+			-- items that finished hiding sit out of the boxes (parked on the row, invisible)
+			local items = {}
+			for _, item in ipairs(self._items) do
+				if item.gone then
+					item.frame.Parent = self._frame
+					item.frame.LayoutOrder = 0
 				else
-					_rW[#_rW + 1] = _rY
+					items[#items + 1] = item
 				end
 			end
-			local _rZ = #_rW
-			local _sa = {}
+			local count = #items
+			local blocks = {}
 
-			
-			
-			local _sb = 1
-			while _sb <= _rZ do
-				if _rW[_sb].kind == "section" then
-					_sa[#_sa + 1] = { type = "free", item = _rW[_sb] }
-					_sb += 1
+			-- sections are free; every run of other items between sections becomes a box,
+			-- except dividers at the start or the end of the run (those stay outside)
+			local i = 1
+			while i <= count do
+				if items[i].kind == "section" then
+					blocks[#blocks + 1] = { type = "free", item = items[i] }
+					i += 1
 				else
-					local _sc = _sb
-					while _sc <= _rZ and _rW[_sc].kind ~= "section" do _sc += 1 end
-					local _sd, _se = _sb, _sc - 1
-					while _sd <= _se and _rW[_sd].kind == "divider" do
-						_sa[#_sa + 1] = { type = "free", item = _rW[_sd] }
-						_sd += 1
+					local j = i
+					while j <= count and items[j].kind ~= "section" do j += 1 end
+					local first, last = i, j - 1
+					while first <= last and items[first].kind == "divider" do
+						blocks[#blocks + 1] = { type = "free", item = items[first] }
+						first += 1
 					end
-					local _sf = {}
-					while _se >= _sd and _rW[_se].kind == "divider" do
-						table.insert(_sf, 1, _rW[_se])
-						_se -= 1
+					local trailing = {}
+					while last >= first and items[last].kind == "divider" do
+						table.insert(trailing, 1, items[last])
+						last -= 1
 					end
-					if _sd <= _se then
-						local _sg = {}
-						for _sh = _sd, _se do _sg[#_sg + 1] = _rW[_sh] end
-						_sa[#_sa + 1] = { type = "card", items = _sg }
+					if first <= last then
+						local group = {}
+						for k = first, last do group[#group + 1] = items[k] end
+						blocks[#blocks + 1] = { type = "card", items = group }
 					end
-					for _si, _sj in ipairs(_sf) do
-						_sa[#_sa + 1] = { type = "free", item = _sj }
+					for _, item in ipairs(trailing) do
+						blocks[#blocks + 1] = { type = "free", item = item }
 					end
-					_sb = _sc
+					i = j
 				end
 			end
 
-			local _sk, _sl = 0, 0
-			for _sm, _sn in ipairs(_sa) do
-				_sk += 1
-				if _sn.type == "free" then
-					_sn.item.frame.Parent = self._frame
-					_sn.item.frame.LayoutOrder = _sk
-					if _sn.item.sep then _sn.item.sep.Visible = false end
+			local order, cardIndex = 0, 0
+			for _, block in ipairs(blocks) do
+				order += 1
+				if block.type == "free" then
+					block.item.frame.Parent = self._frame
+					block.item.frame.LayoutOrder = order
+					if block.item.sep then block.item.sep.Visible = false end
 				else
-					_sl += 1
-					local _so = self._cards[_sl]
-					if not _so then
-						_so = _rQ(self._frame)
-						self._cards[_sl] = _so
+					cardIndex += 1
+					local card = self._cards[cardIndex]
+					if not card then
+						card = makeCard(self._frame)
+						self._cards[cardIndex] = card
 					end
-					_so.LayoutOrder = _sk
-					for _sp, _sq in ipairs(_sn.items) do
-						_sq.frame.Parent = _so
-						_sq.frame.LayoutOrder = _sp					end
+					card.LayoutOrder = order
+					for index, item in ipairs(block.items) do
+						item.frame.Parent = card
+						item.frame.LayoutOrder = index					end
 				end
 			end
-			for _sr = _sl + 1, #self._cards do
-				self._cards[_sr]:Destroy()
-				self._cards[_sr] = nil
+			for k = cardIndex + 1, #self._cards do
+				self._cards[k]:Destroy()
+				self._cards[k] = nil
 			end
 		end
 
-		
-		
-		function _rM:_handle(_ss, _st)
-			local _su = self
-			local _sv = false
-			local _sw = 0
-			local _sx = {}
+		-- What every Create... call returns: handle:Hide() collapses the component away, handle:Show() brings it back.
+		-- (a soft cover fades over it while it folds, and the box around it closes up)
+		function Row:_handle(item, el)
+			local row = self
+			local hidden = false
+			local token = 0
+			local handle = {}
 
-			local function _sy()
-				local _sz = _ss.frame:FindFirstChild("Cover")
-				if not _sz then
-					_sz = _r.make("Frame", {
+			local function cover()
+				local c = item.frame:FindFirstChild("Cover")
+				if not c then
+					c = U.make("Frame", {
 						Name = "Cover",
 						Position = UDim2.fromOffset(4, 2),
 						Size = UDim2.new(1, -8, 1, -4),
 						BackgroundTransparency = 1,
 						BorderSizePixel = 0,
 						ZIndex = 50,
-					}, _ss.frame)
-					_r.corner(_sz, 6)
+					}, item.frame)
+					U.corner(c, 6)
 				end
-				_sz.BackgroundColor3 = _ss.frame.Parent == _su._frame and _q.panel or _q.card
-				return _sz
+				c.BackgroundColor3 = item.frame.Parent == row._frame and T.panel or T.card
+				return c
 			end
 
-			function _sx:Hide()
-				if _sv then return end
-				_sv = true
-				_sw += 1
-				local _sA = _sw
-				local _sB = _ss.frame
-				if _st then
-					_st._hidden = true
-					if _st._window._menu then _st._window._menu.close() end
+			function handle:Hide()
+				if hidden then return end
+				hidden = true
+				token += 1
+				local mine = token
+				local frame = item.frame
+				if el then
+					el._hidden = true
+					if el._window._menu then el._window._menu.close() end
 				end
-				if not _ss._busy then _ss.height = _sB.Size.Y.Offset end
-				_ss._busy = true
-				if _ss._clip == nil then _ss._clip = _sB.ClipsDescendants end
-				_sB.ClipsDescendants = true
-				local _sC = _sy()
-				_sC.Visible = true
-				_r.tween(_sC, 0.25, { BackgroundTransparency = 0 }, "fade")
-				_r.tween(_sB, 0.35, { Size = UDim2.new(1, 0, 0, 0) }, "morph")
+				if not item._busy then item.height = frame.Size.Y.Offset end
+				item._busy = true
+				if item._clip == nil then item._clip = frame.ClipsDescendants end
+				frame.ClipsDescendants = true
+				local c = cover()
+				c.Visible = true
+				U.tween(c, 0.25, { BackgroundTransparency = 0 }, "fade")
+				U.tween(frame, 0.35, { Size = UDim2.new(1, 0, 0, 0) }, "morph")
 				task.delay(0.5, function()
-					if _sw ~= _sA or not _sB.Parent then return end
-					_ss._busy = false
-					_sB.Visible = false
-					_ss.gone = true
-					_su:_queueLayout()
+					if token ~= mine or not frame.Parent then return end
+					item._busy = false
+					frame.Visible = false
+					item.gone = true
+					row:_queueLayout()
 				end)
-				if _st and _st._applyChildren then _st:_applyChildren() end
+				if el and el._applyChildren then el:_applyChildren() end
 			end
 
-			function _sx:Show()
-				if not _sv then return end
-				_sv = false
-				_sw += 1
-				local _sD = _sw
-				local _sE = _ss.frame
-				if _st then _st._hidden = false end
-				_ss._busy = true
-				local _sF = _ss.gone
-				_ss.gone = false
-				_sE.Visible = true
-				if _ss._clip == nil then _ss._clip = _sE.ClipsDescendants end
-				_sE.ClipsDescendants = true
-				_su:_layout() 
-				local _sG = _sy()
-				if _sF then _sG.BackgroundTransparency = 0 end
-				_sG.Visible = true
-				_r.tween(_sE, 0.35, { Size = UDim2.new(1, 0, 0, _ss.height or _p.ROW_H) }, "morph")
-				_r.tween(_sG, 0.3, { BackgroundTransparency = 1 }, "fade")
+			function handle:Show()
+				if not hidden then return end
+				hidden = false
+				token += 1
+				local mine = token
+				local frame = item.frame
+				if el then el._hidden = false end
+				item._busy = true
+				local wasGone = item.gone
+				item.gone = false
+				frame.Visible = true
+				if item._clip == nil then item._clip = frame.ClipsDescendants end
+				frame.ClipsDescendants = true
+				row:_layout() -- back into its box right away
+				local c = cover()
+				if wasGone then c.BackgroundTransparency = 0 end
+				c.Visible = true
+				U.tween(frame, 0.35, { Size = UDim2.new(1, 0, 0, item.height or C.ROW_H) }, "morph")
+				U.tween(c, 0.3, { BackgroundTransparency = 1 }, "fade")
 				task.delay(0.5, function()
-					if _sw ~= _sD or not _sE.Parent then return end
-					_ss._busy = false
-					_sG.Visible = false
-					if _ss._clip ~= nil then _sE.ClipsDescendants = _ss._clip end
-					_ss._clip = nil
+					if token ~= mine or not frame.Parent then return end
+					item._busy = false
+					c.Visible = false
+					if item._clip ~= nil then frame.ClipsDescendants = item._clip end
+					item._clip = nil
 				end)
-				if _st and _st._applyChildren then _st:_applyChildren() end
+				if el and el._applyChildren then el:_applyChildren() end
 			end
 
-			
-			function _sx._hideNow()
-				if _sv then return end
-				_sv = true
-				_sw += 1
-				if _st then _st._hidden = true end
-				_ss.height = _ss.frame.Size.Y.Offset
-				_ss.frame.Size = UDim2.new(1, 0, 0, 0)
-				_ss.frame.Visible = false
-				_ss.gone = true
-				_su:_queueLayout()
+			-- hides it right away, no animation (used for a child that starts out hidden)
+			function handle._hideNow()
+				if hidden then return end
+				hidden = true
+				token += 1
+				if el then el._hidden = true end
+				item.height = item.frame.Size.Y.Offset
+				item.frame.Size = UDim2.new(1, 0, 0, 0)
+				item.frame.Visible = false
+				item.gone = true
+				row:_queueLayout()
 			end
-			_sx._item = _ss
-			_sx._el = _st
+			handle._item = item
+			handle._el = el
 
-			
-			
-			
-			if _st and _st.kind == "toggle" then
-				local _sH = {}
-				local _sI = _ss
-				_st._children = _sH
+			-- Toggle:CreateToggle({ WhenOn = true, ... }) and every other Create...: a normal component that sits right
+			-- under the toggle and is only visible while the toggle is on (WhenOn = true) or off (WhenOn = false).
+			-- Only a toggle gets these.
+			if el and el.kind == "toggle" then
+				local children = {}
+				local lastItem = item
+				el._children = children
 
-				function _st:_applyChildren()
-					for _sJ, _sK in ipairs(_sH) do
-						local _sL = (self.value == _sK.whenOn) and not self._hidden
-						if _sL then _sK.handle:Show() else _sK.handle:Hide() end
-						if _sK.el and _sK.el._applyChildren then _sK.el:_applyChildren() end
+				function el:_applyChildren()
+					for _, child in ipairs(children) do
+						local visible = (self.value == child.whenOn) and not self._hidden
+						if visible then child.handle:Show() else child.handle:Hide() end
+						if child.el and child.el._applyChildren then child.el:_applyChildren() end
 					end
 				end
 
-				for _sM, _sN in ipairs(_rP) do
-					_sx[_sN] = function(_sO, _sP)
-						_sP = _sP or {}
-						local _sQ = _sP.WhenOn ~= false
-						_su._insertAfter = _sI
-						local _sR, _sS = pcall(_su[_sN], _su, _sP)
-						_su._insertAfter = nil
-						if not _sR then error(_sS, 0) end
-						_sI = _sS._item
-						_sH[#_sH + 1] = { handle = _sS, whenOn = _sQ, el = _sS._el }
-						if not ((_st.value == _sQ) and not _st._hidden) then _sS._hideNow() end
-						return _sS
+				for _, method in ipairs(COMPONENTS) do
+					handle[method] = function(_, cfg)
+						cfg = cfg or {}
+						local whenOn = cfg.WhenOn ~= false
+						row._insertAfter = lastItem
+						local ok, childHandle = pcall(row[method], row, cfg)
+						row._insertAfter = nil
+						if not ok then error(childHandle, 0) end
+						lastItem = childHandle._item
+						children[#children + 1] = { handle = childHandle, whenOn = whenOn, el = childHandle._el }
+						if not ((el.value == whenOn) and not el._hidden) then childHandle._hideNow() end
+						return childHandle
 					end
 				end
 			end
 
-			return _sx
+			return handle
 		end
 
-		function _rM:CreateSection(_sT) return _w.section(self, _sT or {}) end
-		function _rM:CreateToggle(_sU) return _w.toggle(self, _sU or {}) end
-		function _rM:CreateButton(_sV) return _w.button(self, _sV or {}) end
-		function _rM:CreateSlider(_sW) return _w.slider(self, _sW or {}) end
-		function _rM:CreateDropdown(_sX) return _w.dropdown(self, _sX or {}) end
-		function _rM:CreateInput(_sY) return _w.input(self, _sY or {}) end
-		function _rM:CreateKeybind(_sZ) return _w.keybind(self, _sZ or {}) end
-		function _rM:CreateColorPicker(_ta) return _w.colorpicker(self, _ta or {}) end
-		function _rM:CreateDivider(_tb) return _w.divider(self, _tb or {}) end
-		function _rM:CreatePlayerDD(_tc) return _w.playerdd(self, _tc or {}) end
-		function _rM:CreateGraph(_td) return _w.graph(self, _td or {}) end
+		function Row:CreateSection(cfg) return E.section(self, cfg or {}) end
+		function Row:CreateToggle(cfg) return E.toggle(self, cfg or {}) end
+		function Row:CreateButton(cfg) return E.button(self, cfg or {}) end
+		function Row:CreateSlider(cfg) return E.slider(self, cfg or {}) end
+		function Row:CreateDropdown(cfg) return E.dropdown(self, cfg or {}) end
+		function Row:CreateInput(cfg) return E.input(self, cfg or {}) end
+		function Row:CreateKeybind(cfg) return E.keybind(self, cfg or {}) end
+		function Row:CreateColorPicker(cfg) return E.colorpicker(self, cfg or {}) end
+		function Row:CreateDivider(cfg) return E.divider(self, cfg or {}) end
+		function Row:CreatePlayerDD(cfg) return E.playerdd(self, cfg or {}) end
+
+		function Row:CreateGraph(cfg) return E.graph(self, cfg or {}) end
+
+		-- every component is built with the accent of the window it belongs to
+		for _, method in ipairs(COMPONENTS) do
+			local original = Row[method]
+			Row[method] = function(self, cfg)
+				U.useTheme(self._window)
+				return original(self, cfg)
+			end
+		end
 	end
 
-	
-	
+	-- Tab: tab:CreateLeftRow() / tab:CreateRightRow() choose where the components below go.
+	-- (they also return the row, so row:CreateToggle(...) works too)
 	do
-		function _rN:CreateLeftRow()
+		function Tab:CreateLeftRow()
 			self._current = self.Left
 			return self.Left
 		end
 
-		function _rN:CreateRightRow()
+		function Tab:CreateRightRow()
 			self._current = self.Right
 			return self.Right
 		end
 
-		
-		function _rN:CreateMTab(_te)
-			_te = _te or {}
-			local _tf = self._window
+		-- Tab:CreateMTab({ name, icon, isDefault }): a tab under this tab (it has all the Create... of a tab)
+		function Tab:CreateMTab(config)
+			config = config or {}
+			local window = self._window
+			U.useTheme(window)
 			if self._parent or self._isSection then
 				warn("[Library] only a main tab can have mini tabs")
 				return nil
 			end
-			local _tg = _x.newTab(_tf, _te, false, self)
-			if _te.isDefault == true then
+			local mini = W.newTab(window, config, false, self)
+			if config.isDefault == true then
 				if self._default then
-					warn("[Library] only one mini tab per tab can be the default: '" .. _tg._title .. "' is a normal mini tab")
+					warn("[Library] only one mini tab per tab can be the default: '" .. mini._title .. "' is a normal mini tab")
 				else
-					self._default = _tg
+					self._default = mini
 				end
 			end
-			_tf:_refreshMinis(false)
-			
-			if self._default == _tg and _tf._selected == self then _tf:_select(_tg) end
-			return _tg
+			window:_refreshMinis(false)
+			-- a default mini tab takes over right away if its tab is the open one
+			if self._default == mini and window._selected == self then window:_select(mini) end
+			return mini
 		end
 
-		
-		
-		function _rN:CreateTabSection(_th)
-			_th = _th or {}
+		-- Tab:CreateTabSection({ name, icon }): a small tab in the top bar of this tab's page, with its own components.
+		-- A tab that has any has no page of its own: the first section is the one that opens. (Mini tabs can have them too.)
+		function Tab:CreateTabSection(config)
+			config = config or {}
+			U.useTheme(self._window)
 			if self._isSection then
 				warn("[Library] a tab section can't have tab sections of its own")
 				return nil
 			end
-			local _ti = self._window
-			local _tj = _x.newSection(_ti, self, _th)
-			_ti:_refreshSections(false)
-			
-			if _ti._selected == self and #self._sections == 1 then _ti:_select(_tj) end
-			return _tj
+			local window = self._window
+			local section = W.newSection(window, self, config)
+			window:_refreshSections(false)
+			-- the tab is already open: its first section takes over right away
+			if window._selected == self and #self._sections == 1 then window:_select(section) end
+			return section
 		end
 
-		
-		function _rN:_visiblePage()
+		-- the page that is showing for this tab (its open tab section, or its own page)
+		function Tab:_visiblePage()
 			return (self._activeSection and self._activeSection._page) or self._page
 		end
 
-		
-		function _rN:_setMiniShown(_tk, _tl)
-			if self._miniShown == _tk then return end
-			self._miniShown = _tk
+		-- shows or collapses a mini tab's sidebar button
+		function Tab:_setMiniShown(show, animate)
+			if self._miniShown == show then return end
+			self._miniShown = show
 			self._miniToken = (self._miniToken or 0) + 1
-			local _tm = self._miniToken
-			local _tn = self._button
-			local _to = UDim2.new(1, -12, 0, _p.MINI_H)
-			local _tp = UDim2.new(1, -12, 0, 0)
-			if _tk then
-				_tn.Visible = true
-				if _tl then _r.tween(_tn, 0.3, { Size = _to }, "morph") else _tn.Size = _to end
-			elseif _tl then
-				_r.tween(_tn, 0.3, { Size = _tp }, "morph")
+			local mine = self._miniToken
+			local button = self._button
+			local full = UDim2.new(1, -12, 0, C.MINI_H)
+			local zero = UDim2.new(1, -12, 0, 0)
+			if show then
+				button.Visible = true
+				if animate then U.tween(button, 0.3, { Size = full }, "morph") else button.Size = full end
+			elseif animate then
+				U.tween(button, 0.3, { Size = zero }, "morph")
 				task.delay(0.42, function()
-					if self._miniToken == _tm then _tn.Visible = false end
+					if self._miniToken == mine then button.Visible = false end
 				end)
 			else
-				_tn.Size = _tp
-				_tn.Visible = false
+				button.Size = zero
+				button.Visible = false
 			end
 		end
 
-		for _tq, _tr in ipairs(_rP) do
-			_rN[_tr] = function(_ts, _tt)
-				local _tu = _ts._current
-				return _tu[_tr](_tu, _tt)
+		for _, method in ipairs(COMPONENTS) do
+			Tab[method] = function(self, cfg)
+				local row = self._current
+				return row[method](row, cfg)
 			end
 		end
 	end
 
-	
-	
-	
-	function _x.newRow(_tv, _tw)
-		local _tx = _r.make("Frame", {
-			Name = _tw .. "Row",
-			LayoutOrder = _tw == "Left" and 1 or 2,
-			Size = UDim2.new(0.5, -_p.COL_GAP / 2, 0, 0),
+	----------------------------------------------------------------
+	-- Window internals
+	----------------------------------------------------------------
+	function W.newRow(tab, side)
+		local frame = U.make("Frame", {
+			Name = side .. "Row",
+			LayoutOrder = side == "Left" and 1 or 2,
+			Size = UDim2.new(0.5, -C.COL_GAP / 2, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
-		}, _tv._cols)
-		_r.make("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, _tx)
+		}, tab._cols)
+		U.make("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, frame)
 		return setmetatable({
-			_tab = _tv,
-			_window = _tv._window,
-			_frame = _tx,
+			_tab = tab,
+			_window = tab._window,
+			_frame = frame,
 			_items = {},
 			_cards = {},
 			_queued = false,
-		}, _rM)
+		}, Row)
 	end
 
-	function _x.newTab(_ty, _tz, _tA, _tB)
-		local _tC = setmetatable({
-			_window = _ty,
-			_title = tostring(_tz.title or _tz.name or "Tab"),
-			_parent = _tB,   
+	function W.newTab(window, config, isSettings, parent)
+		local tab = setmetatable({
+			_window = window,
+			_title = tostring(config.title or config.name or "Tab"),
+			_parent = parent,   -- set for a mini tab: the tab it sits under
 			_minis = {},
-			_sections = {},     
-		}, _rN)
-		if _tB then
-			_tC._display = _tB._title .. " / " .. _tC._title
-			_tC._flagBase = _tB._title .. "/" .. _tC._title
+			_sections = {},     -- the tab sections of this tab (the row of small tabs in the top bar)
+		}, Tab)
+		if parent then
+			tab._display = parent._title .. " / " .. tab._title
+			tab._flagBase = parent._title .. "/" .. tab._title
 		end
 
-		
-		local _tD
-		if _tA then
-			_tD = 1000000
-		elseif _tB then
-			_tD = _tB._order + #_tB._minis + 1
+		-- the sidebar button (a mini tab is smaller, sits a little to the right, and starts out collapsed)
+		local order
+		if isSettings then
+			order = 1000000
+		elseif parent then
+			order = parent._order + #parent._minis + 1
 		else
-			_ty._mainCount = (_ty._mainCount or 0) + 1
-			_tD = _ty._mainCount * 100
+			window._mainCount = (window._mainCount or 0) + 1
+			order = window._mainCount * 100
 		end
-		_tC._order = _tD
-		local _tE = _tB ~= nil
-		local _tF = _r.button(_ty._tabList, {
-			Name = _tC._title,
-			LayoutOrder = _tD,
-			Size = _tE and UDim2.new(1, -12, 0, 0) or UDim2.new(1, 0, 0, _p.TAB_H),
+		tab._order = order
+		local isMini = parent ~= nil
+		local button = U.button(window._tabList, {
+			Name = tab._title,
+			LayoutOrder = order,
+			Size = isMini and UDim2.new(1, -12, 0, 0) or UDim2.new(1, 0, 0, C.TAB_H),
 			BackgroundTransparency = 1,
-			BackgroundColor3 = _q.selected,
-			ClipsDescendants = _tE,
-			Visible = not _tE,
+			BackgroundColor3 = T.selected,
+			ClipsDescendants = isMini,
+			Visible = not isMini,
 		})
-		_r.corner(_tF, _tE and 6 or 8)
-		local _tG = _tE and 14 or 16
-		local _tH = 12
-		if _r.hasIcon(_tz.icon) then
-			_tC._icon = _r.make("ImageLabel", {
+		U.corner(button, isMini and 6 or 8)
+		local iconSize = isMini and 14 or 16
+		local textX = 12
+		if U.hasIcon(config.icon) then
+			tab._icon = U.make("ImageLabel", {
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.new(0, 10, 0.5, 0),
-				Size = UDim2.fromOffset(_tG, _tG),
+				Size = UDim2.fromOffset(iconSize, iconSize),
 				BackgroundTransparency = 1,
-				Image = _r.assetUrl(_tz.icon),
-				ImageColor3 = _q.sub,
+				Image = U.assetUrl(config.icon),
+				ImageColor3 = T.sub,
 				ScaleType = Enum.ScaleType.Fit,
-			}, _tF)
-			_tH = _tE and 30 or 34
+			}, button)
+			textX = isMini and 30 or 34
 		end
-		_tC._label = _r.label(_tF, {
-			Position = UDim2.fromOffset(_tH, 0),
-			Size = UDim2.new(1, -(_tH + 6), 1, 0),
-			Text = _tC._title,
-			TextSize = _tE and 11 or 12,
-			TextColor3 = _q.sub,
+		tab._label = U.label(button, {
+			Position = UDim2.fromOffset(textX, 0),
+			Size = UDim2.new(1, -(textX + 6), 1, 0),
+			Text = tab._title,
+			TextSize = isMini and 11 or 12,
+			TextColor3 = T.sub,
 		})
-		_tC._button = _tF
-		
-		_tC._indicator = _r.make("Frame", {
+		tab._button = button
+		-- a small accent bar on the left of the open tab
+		tab._indicator = U.make("Frame", {
 			AnchorPoint = Vector2.new(0, 0.5),
 			Position = UDim2.new(0, 3, 0.5, 0),
 			Size = UDim2.fromOffset(3, 0),
-			BackgroundColor3 = _q.green,
+			BackgroundColor3 = T.green,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ZIndex = 3,
-		}, _tF)
-		_r.corner(_tC._indicator, UDim.new(1, 0))
-		_tF.MouseEnter:Connect(function()
-			if _ty._selected ~= _tC then _r.tween(_tF, 0.15, { BackgroundTransparency = 0.7 }, "soft") end
+		}, button)
+		U.corner(tab._indicator, UDim.new(1, 0))
+		button.MouseEnter:Connect(function()
+			if window._selected ~= tab then U.tween(button, 0.15, { BackgroundTransparency = 0.7 }, "soft") end
 		end)
-		_tF.MouseLeave:Connect(function()
-			if _ty._selected ~= _tC then _r.tween(_tF, 0.2, { BackgroundTransparency = 1 }, "soft") end
+		button.MouseLeave:Connect(function()
+			if window._selected ~= tab then U.tween(button, 0.2, { BackgroundTransparency = 1 }, "soft") end
 		end)
-		_tF.Activated:Connect(function()
-			_ty:_closeSearch()
-			_ty:_select(_tC)
+		button.Activated:Connect(function()
+			window:_closeSearch()
+			window:_select(tab)
 		end)
 
-		
-		local _tI = _r.make("ScrollingFrame", {
-			Name = _tC._title,
+		-- the page: one scrolling frame holding both rows, so they scroll together
+		local page = U.make("ScrollingFrame", {
+			Name = tab._title,
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ScrollBarThickness = 3,
-			ScrollBarImageColor3 = _q.line,
+			ScrollBarImageColor3 = T.line,
 			CanvasSize = UDim2.new(),
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			Visible = false,
-		}, _ty._content)
-		_r.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, _tI)
-		_r.make("UIPadding", {
-			PaddingLeft = UDim.new(0, _p.PAGE_PAD), PaddingRight = UDim.new(0, _p.PAGE_PAD + 3),
+		}, window._content)
+		U.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, page)
+		U.make("UIPadding", {
+			PaddingLeft = UDim.new(0, C.PAGE_PAD), PaddingRight = UDim.new(0, C.PAGE_PAD + 3),
 			PaddingTop = UDim.new(0, 6),
-		}, _tI)
-		_tC._page = _tI
-		_tC._cols = _r.make("Frame", {
+		}, page)
+		tab._page = page
+		tab._cols = U.make("Frame", {
 			Name = "Columns",
 			LayoutOrder = 1,
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
-		}, _tI)
-		_r.make("Frame", {
+		}, page)
+		U.make("Frame", {
 			Name = "EndSpace",
 			LayoutOrder = 2,
 			Size = UDim2.new(1, 0, 0, 44),
 			BackgroundTransparency = 1,
-		}, _tI)
-		_r.make("UIListLayout", {
+		}, page)
+		U.make("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
-			Padding = UDim.new(0, _p.COL_GAP),
+			Padding = UDim.new(0, C.COL_GAP),
 			SortOrder = Enum.SortOrder.LayoutOrder,
-		}, _tC._cols)
+		}, tab._cols)
 
-		_tC.Left = _x.newRow(_tC, "Left")
-		_tC.Right = _x.newRow(_tC, "Right")
-		_tC._current = _tC.Left
+		tab.Left = W.newRow(tab, "Left")
+		tab.Right = W.newRow(tab, "Right")
+		tab._current = tab.Left
 
-		_ty.Tabs[#_ty.Tabs + 1] = _tC
-		if _tB then _tB._minis[#_tB._minis + 1] = _tC end
-		return _tC
+		window.Tabs[#window.Tabs + 1] = tab
+		if parent then parent._minis[#parent._minis + 1] = tab end
+		return tab
 	end
 
-	
-	function _x.newSection(_tJ, _tK, _tL)
-		local _tM = setmetatable({
-			_window = _tJ,
-			_title = tostring(_tL.name or _tL.title or "Section"),
-			_owner = _tK,
+	-- a tab section: a button in the top bar + its own page (the page code is the same as a tab's)
+	function W.newSection(window, owner, config)
+		local section = setmetatable({
+			_window = window,
+			_title = tostring(config.name or config.title or "Section"),
+			_owner = owner,
 			_isSection = true,
 			_minis = {},
 			_sections = {},
-		}, _rN)
-		_tM._display = (_tK._display or _tK._title) .. " / " .. _tM._title
-		_tM._flagBase = (_tK._flagBase or _tK._title) .. "/" .. _tM._title
+		}, Tab)
+		section._display = (owner._display or owner._title) .. " / " .. section._title
+		section._flagBase = (owner._flagBase or owner._title) .. "/" .. section._title
 
-		_tJ._sectionCount += 1
-		local _tN = _r.hasIcon(_tL.icon)
-		local _tO = _g:GetTextSize(_tM._title, 12, Enum.Font.GothamMedium, Vector2.new(400, 20)).X
-		local _tP = _tN and 30 or 10
-		local _tQ = _r.button(_tJ._sectionList, {
-			Name = _tM._title,
-			LayoutOrder = _tJ._sectionCount,
-			Size = UDim2.fromOffset(_tP + _tO + 10, 26),
-			BackgroundColor3 = _q.selected,
+		window._sectionCount += 1
+		local hasIcon = U.hasIcon(config.icon)
+		local textWidth = TextService:GetTextSize(section._title, 13, Enum.Font.GothamMedium, Vector2.new(400, 20)).X
+		local textX = hasIcon and 37 or 14
+		local button = U.button(window._sectionList, {
+			Name = section._title,
+			LayoutOrder = window._sectionCount,
+			Size = UDim2.fromOffset(textX + textWidth + 14, 32),
+			BackgroundColor3 = T.selected,
 			BackgroundTransparency = 1,
 			Visible = false,
 		})
-		_r.corner(_tQ, 7)
-		if _tN then
-			_tM._icon = _r.make("ImageLabel", {
+		U.corner(button, 8)
+		if hasIcon then
+			section._icon = U.make("ImageLabel", {
 				AnchorPoint = Vector2.new(0, 0.5),
-				Position = UDim2.new(0, 10, 0.5, 0),
-				Size = UDim2.fromOffset(14, 14),
+				Position = UDim2.new(0, 14, 0.5, 0),
+				Size = UDim2.fromOffset(16, 16),
 				BackgroundTransparency = 1,
-				Image = _r.assetUrl(_tL.icon),
-				ImageColor3 = _q.sub,
+				Image = U.assetUrl(config.icon),
+				ImageColor3 = T.sub,
 				ScaleType = Enum.ScaleType.Fit,
-			}, _tQ)
+			}, button)
 		end
-		_tM._label = _r.label(_tQ, {
-			Position = UDim2.fromOffset(_tP, 0),
-			Size = UDim2.new(1, -(_tP + 4), 1, 0),
-			Text = _tM._title,
-			TextSize = 12,
-			TextColor3 = _q.sub,
+		section._label = U.label(button, {
+			Position = UDim2.fromOffset(textX, 0),
+			Size = UDim2.new(1, -(textX + 6), 1, 0),
+			Text = section._title,
+			TextSize = 13,
+			TextColor3 = T.sub,
 			TextTruncate = Enum.TextTruncate.None,
 		})
-		
-		_tM._indicator = _r.make("Frame", {
+		-- a small green bar under the open one
+		section._indicator = U.make("Frame", {
 			AnchorPoint = Vector2.new(0.5, 1),
 			Position = UDim2.new(0.5, 0, 1, -1),
 			Size = UDim2.fromOffset(0, 2),
-			BackgroundColor3 = _q.green,
+			BackgroundColor3 = T.green,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
-		}, _tQ)
-		_r.corner(_tM._indicator, UDim.new(1, 0))
-		_tM._button = _tQ
-		_tQ.MouseEnter:Connect(function()
-			if not (_tJ._selected == _tK and _tK._activeSection == _tM) then
-				_r.tween(_tQ, 0.15, { BackgroundTransparency = 0.7 }, "soft")
+		}, button)
+		U.corner(section._indicator, UDim.new(1, 0))
+		section._button = button
+		button.MouseEnter:Connect(function()
+			if not (window._selected == owner and owner._activeSection == section) then
+				U.tween(button, 0.15, { BackgroundTransparency = 0.7 }, "soft")
 			end
 		end)
-		_tQ.MouseLeave:Connect(function()
-			if not (_tJ._selected == _tK and _tK._activeSection == _tM) then
-				_r.tween(_tQ, 0.2, { BackgroundTransparency = 1 }, "soft")
+		button.MouseLeave:Connect(function()
+			if not (window._selected == owner and owner._activeSection == section) then
+				U.tween(button, 0.2, { BackgroundTransparency = 1 }, "soft")
 			end
 		end)
-		_tQ.Activated:Connect(function()
-			_tJ:_closeSearch()
-			_tJ:_select(_tM)
+		button.Activated:Connect(function()
+			window:_closeSearch()
+			window:_select(section)
 		end)
 
-		
-		local _tR = _r.make("ScrollingFrame", {
-			Name = _tM._title,
+		-- the page
+		local page = U.make("ScrollingFrame", {
+			Name = section._title,
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ScrollBarThickness = 3,
-			ScrollBarImageColor3 = _q.line,
+			ScrollBarImageColor3 = T.line,
 			CanvasSize = UDim2.new(),
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			Visible = false,
-		}, _tJ._content)
-		_r.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, _tR)
-		_r.make("UIPadding", {
-			PaddingLeft = UDim.new(0, _p.PAGE_PAD), PaddingRight = UDim.new(0, _p.PAGE_PAD + 3),
+		}, window._content)
+		U.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, page)
+		U.make("UIPadding", {
+			PaddingLeft = UDim.new(0, C.PAGE_PAD), PaddingRight = UDim.new(0, C.PAGE_PAD + 3),
 			PaddingTop = UDim.new(0, 6),
-		}, _tR)
-		_tM._page = _tR
-		_tM._cols = _r.make("Frame", {
+		}, page)
+		section._page = page
+		section._cols = U.make("Frame", {
 			Name = "Columns",
 			LayoutOrder = 1,
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
-		}, _tR)
-		_r.make("Frame", {
+		}, page)
+		U.make("Frame", {
 			Name = "EndSpace",
 			LayoutOrder = 2,
 			Size = UDim2.new(1, 0, 0, 44),
 			BackgroundTransparency = 1,
-		}, _tR)
-		_r.make("UIListLayout", {
+		}, page)
+		U.make("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
-			Padding = UDim.new(0, _p.COL_GAP),
+			Padding = UDim.new(0, C.COL_GAP),
 			SortOrder = Enum.SortOrder.LayoutOrder,
-		}, _tM._cols)
-		_tM.Left = _x.newRow(_tM, "Left")
-		_tM.Right = _x.newRow(_tM, "Right")
-		_tM._current = _tM.Left
+		}, section._cols)
+		section.Left = W.newRow(section, "Left")
+		section.Right = W.newRow(section, "Right")
+		section._current = section.Left
 
-		_tK._sections[#_tK._sections + 1] = _tM
-		if not _tK._activeSection then _tK._activeSection = _tM end
-		_tJ._allSections[#_tJ._allSections + 1] = _tM
-		return _tM
+		owner._sections[#owner._sections + 1] = section
+		if not owner._activeSection then owner._activeSection = section end
+		window._allSections[#window._allSections + 1] = section
+		return section
 	end
 
-	function _rO:_select(_tS)
-		
-		if _tS._isSection then
-			_tS._owner._activeSection = _tS
-			_tS = _tS._owner
+	function Window:_select(tab)
+		-- a tab section opens its tab with that section showing
+		if tab._isSection then
+			tab._owner._activeSection = tab
+			tab = tab._owner
 		end
-		
-		if not _tS._parent and _tS._default then _tS = _tS._default end
-		local _tT = _tS:_visiblePage()
-		if self._selected == _tS and self._shownPage == _tT then return end
-		local _tU = self._shownPage
-		self._selected = _tS
-		self._shownPage = _tT
-		local _tV = _tS._parent or _tS
-		for _tW, _tX in ipairs(self.Tabs) do
-			local _tY = _tX == _tS
-			local _tZ = _tY or _tX == _tV 
-			_r.tween(_tX._button, 0.2, { BackgroundTransparency = _tY and 0 or 1 }, "fade")
-			_r.tween(_tX._label, 0.2, { TextColor3 = _tZ and _q.text or _q.sub }, "fade")
-			if _tX._icon then
-				_r.tween(_tX._icon, 0.2, { ImageColor3 = _tZ and _q.text or _q.sub }, "fade")
+		-- a tab that has a default mini tab never shows a page of its own: it opens the mini tab
+		if not tab._parent and tab._default then tab = tab._default end
+		local page = tab:_visiblePage()
+		if self._selected == tab and self._shownPage == page then return end
+		local previousPage = self._shownPage
+		self._selected = tab
+		self._shownPage = page
+		local group = tab._parent or tab
+		for _, other in ipairs(self.Tabs) do
+			local on = other == tab
+			local lit = on or other == group -- the main tab stays lit while one of its mini tabs is open
+			U.tween(other._button, 0.2, { BackgroundTransparency = on and 0 or 1 }, "fade")
+			U.tween(other._label, 0.2, { TextColor3 = lit and T.text or T.sub }, "fade")
+			if other._icon then
+				U.tween(other._icon, 0.2, { ImageColor3 = lit and T.text or T.sub }, "fade")
 			end
-			if _tX._indicator then
-				_r.tween(_tX._indicator, 0.3, {
-					Size = UDim2.fromOffset(3, _tY and (_tX._parent and 10 or 14) or 0),
-					BackgroundTransparency = _tY and 0 or 1,
+			if other._indicator then
+				U.tween(other._indicator, 0.3, {
+					Size = UDim2.fromOffset(3, on and (other._parent and 10 or 14) or 0),
+					BackgroundTransparency = on and 0 or 1,
 				}, "glide")
 			end
 		end
 		self:_refreshMinis(true)
 		self:_refreshSections(true)
 		if self._menu then self._menu.close() end
-		if _tU and _tU ~= _tT then _tU.Visible = false end
-		_tT.Visible = not self._searching
-		_tT.Position = UDim2.fromOffset(0, 12)
+		if previousPage and previousPage ~= page then previousPage.Visible = false end
+		page.Visible = not self._searching
+		page.Position = UDim2.fromOffset(0, 12)
 		if self._pageFade then
 			self._pageFade.BackgroundTransparency = 0.4
-			_r.tween(self._pageFade, 0.3, { BackgroundTransparency = 1 }, "fade")
+			U.tween(self._pageFade, 0.3, { BackgroundTransparency = 1 }, "fade")
 		end
-		_r.tween(_tT, 0.35, { Position = UDim2.fromOffset(0, 0) }, "settle")
+		U.tween(page, 0.35, { Position = UDim2.fromOffset(0, 0) }, "settle")
 	end
 
-	
-	function _rO:_refreshSections(_ua)
-		local _ub = self._selected
-		if _ua and self._sectionOwner ~= _ub and self._sectionStrip and #self._allSections > 0 then
+	-- the small tabs in the top bar belong to the open tab: only its own are shown, the open one is lit
+	function Window:_refreshSections(animate)
+		local owner = self._selected
+		if animate and self._sectionOwner ~= owner and self._sectionStrip and #self._allSections > 0 then
 			self._sectionStrip.GroupTransparency = 1
-			_r.tween(self._sectionStrip, 0.3, { GroupTransparency = 0 }, "fade")
+			U.tween(self._sectionStrip, 0.3, { GroupTransparency = 0 }, "fade")
 		end
-		self._sectionOwner = _ub
-		for _uc, _ud in ipairs(self._allSections) do
-			local _ue = _ub ~= nil and _ud._owner == _ub
-			_ud._button.Visible = _ue
-			local _uf = _ue and _ub._activeSection == _ud
-			_r.tween(_ud._button, 0.2, { BackgroundTransparency = _uf and 0 or 1 }, "fade")
-			_r.tween(_ud._label, 0.2, { TextColor3 = _uf and _q.text or _q.sub }, "fade")
-			if _ud._icon then
-				_r.tween(_ud._icon, 0.2, { ImageColor3 = _uf and _q.text or _q.sub }, "fade")
+		self._sectionOwner = owner
+		for _, section in ipairs(self._allSections) do
+			local mine = owner ~= nil and section._owner == owner
+			section._button.Visible = mine
+			local on = mine and owner._activeSection == section
+			U.tween(section._button, 0.2, { BackgroundTransparency = on and 0 or 1 }, "fade")
+			U.tween(section._label, 0.2, { TextColor3 = on and T.text or T.sub }, "fade")
+			if section._icon then
+				U.tween(section._icon, 0.2, { ImageColor3 = on and T.text or T.sub }, "fade")
 			end
-			_r.tween(_ud._indicator, 0.3, {
-				Size = UDim2.fromOffset(_uf and 14 or 0, 2),
-				BackgroundTransparency = _uf and 0 or 1,
+			U.tween(section._indicator, 0.3, {
+				Size = UDim2.fromOffset(on and 18 or 0, 2),
+				BackgroundTransparency = on and 0 or 1,
 			}, "glide")
 		end
 	end
 
-	
-	function _rO:_refreshMinis(_ug)
-		local _uh = self._selected
-		local _ui = _uh and (_uh._parent or _uh)
-		for _uj, _uk in ipairs(self.Tabs) do
-			if _uk._parent then _uk:_setMiniShown(_uk._parent == _ui, _ug) end
+	-- mini tabs are only in the sidebar while their main tab (or one of its mini tabs) is the open one
+	function Window:_refreshMinis(animate)
+		local selected = self._selected
+		local group = selected and (selected._parent or selected)
+		for _, tab in ipairs(self.Tabs) do
+			if tab._parent then tab:_setMiniShown(tab._parent == group, animate) end
 		end
 	end
 
-	
-	function _rO:Navigate(_ul)
-		for _um, _un in ipairs(self.Tabs) do
-			if _un == _ul or _un._title == _ul then
+	-- takes you to a tab (by its handle or its title)
+	function Window:Navigate(target)
+		for _, tab in ipairs(self.Tabs) do
+			if tab == target or tab._title == target then
 				self:_closeSearch()
-				self:_select(_un)
+				self:_select(tab)
 				return true
 			end
 		end
 		return false
 	end
 
-	function _rO:CreateTab(_uo)
-		_uo = _uo or {}
-		local _up = _x.newTab(self, _uo, false)
-		
-		if self._userTabs == 0 then self:_select(_up) end
+	function Window:CreateTab(config)
+		config = config or {}
+		local tab = W.newTab(self, config, false)
+		-- the first tab you make is the one that opens (Settings is only the start until then)
+		if self._userTabs == 0 then self:_select(tab) end
 		self._userTabs += 1
-		return _up
+		return tab
 	end
 
-	
-	
-	
-	function _rO:_register(_uq, _ur, _us, _ut, _uu)
-		local _uv = _ur._tab
-		_uq._tab = _uv
-		_uq._frame = _ut
-		_uq._internal = _us.internal == true
+	----------------------------------------------------------------
+	-- Values, saving, resetting
+	----------------------------------------------------------------
+	function Window:_register(el, row, cfg, frame, sep)
+		local tab = row._tab
+		el._tab = tab
+		el._frame = frame
+		el._internal = cfg.internal == true
 
-		local _uw = _us.flag
-		if _uw == nil then
-			local _ux = (_uv._flagBase or _uv._title) .. "/" .. _uq.name
-			self._flagCount[_ux] = (self._flagCount[_ux] or 0) + 1
-			_uw = self._flagCount[_ux] > 1 and (_ux .. "#" .. self._flagCount[_ux]) or _ux
+		local flag = cfg.flag
+		if flag == nil then
+			local base = (tab._flagBase or tab._title) .. "/" .. el.name
+			self._flagCount[base] = (self._flagCount[base] or 0) + 1
+			flag = self._flagCount[base] > 1 and (base .. "#" .. self._flagCount[base]) or base
 		end
-		_uq.flag = tostring(_uw)
-		if _us._out then _us._out.el = _uq end
+		el.flag = tostring(flag)
+		if cfg._out then cfg._out.el = el end
 
-		if _uq._serialize then
-			if _us.default ~= nil then _uq._default = _us.default else _uq._default = _uq:_serialize() end
+		if el._serialize then
+			if cfg.default ~= nil then el._default = cfg.default else el._default = el:_serialize() end
 		end
-		local _uy = { kind = "component", frame = _ut, sep = _uu, el = _uq }
-		_ur:_add(_uy)
-		self._search[#self._search + 1] = { el = _uq, tab = _uv, section = _ur._lastSection or "" }
+		local item = { kind = "component", frame = frame, sep = sep, el = el }
+		row:_add(item)
+		self._search[#self._search + 1] = { el = el, tab = tab, section = row._lastSection or "" }
 
-		if _uq._internal then
-			if _us.setting then self._settingEls[#self._settingEls + 1] = _uq end
-			return _ur:_handle(_uy, _uq)
+		if el._internal then
+			if cfg.setting then self._settingEls[#self._settingEls + 1] = el end
+			return row:_handle(item, el)
 		end
 
-		self._all[_uq.flag] = _uq
-		self._allList[#self._allList + 1] = _uq
-		if _uq._natural then self._values[_uq.flag] = _uq:_natural() end
+		self._all[el.flag] = el
+		self._allList[#self._allList + 1] = el
+		if el._natural then self._values[el.flag] = el:_natural() end
 
-		
+		-- start from the last session when Auto Load Last Settings is on
 		if self._settings.autoLoad then
-			local _uz = self._store.last.values[_uq.flag]
-			if _uz ~= nil then self:_applyData(_uq, _uz) end
-			local _uA = self._store.last.extras[_uq.flag]
-			if type(_uA) == "table" then self:_applyExtras(_uq, _uA) end
+			local last = self._store.last.values[el.flag]
+			if last ~= nil then self:_applyData(el, last) end
+			local extras = self._store.last.extras[el.flag]
+			if type(extras) == "table" then self:_applyExtras(el, extras) end
 		end
 
-		
-		local _uB = self._autoConfig
-		if _uB then
-			local _uC = type(_uB.values) == "table" and _uB.values[_uq.flag] or nil
-			if _uC ~= nil then self:_applyData(_uq, _uC) end
-			local _uD = type(_uB.extras) == "table" and _uB.extras[_uq.flag] or nil
-			if type(_uD) == "table" then self:_applyExtras(_uq, _uD) end
+		-- ...then Auto Load Config on top (it wins over the last session)
+		local auto = self._autoConfig
+		if auto then
+			local data = type(auto.values) == "table" and auto.values[el.flag] or nil
+			if data ~= nil then self:_applyData(el, data) end
+			local picked = type(auto.extras) == "table" and auto.extras[el.flag] or nil
+			if type(picked) == "table" then self:_applyExtras(el, picked) end
 		end
-		return _ur:_handle(_uy, _uq)
+		return row:_handle(item, el)
 	end
 
-	
-	function _rO:_applyData(_uE, _uF)
-		if _uE._load and _uE:_load(_uF) then
+	-- applies saved data to a component and runs its callback (on the next frame, so your script has finished)
+	function Window:_applyData(el, data)
+		if el._load and el:_load(data) then
 			task.defer(function()
-				if not self._unloaded then _uE:_fire() end
+				if not self._unloaded then el:_fire() end
 			end)
 		end
 	end
 
-	function _rO:_applyExtras(_uG, _uH)
-		if not _uG._hasOptions then return end
-		if _uG.haveKeybinds then
-			local _uI = nil
-			if type(_uH.key) == "string" then
-				local _uJ, _uK = pcall(function() return Enum.KeyCode[_uH.key] end)
-				if _uJ then _uI = _uK end
+	function Window:_applyExtras(el, extras)
+		if not el._hasOptions then return end
+		if el.haveKeybinds then
+			local key = nil
+			if type(extras.key) == "string" then
+				local ok, found = pcall(function() return Enum.KeyCode[extras.key] end)
+				if ok then key = found end
 			end
-			_uG:_setKey(_uI)
+			el:_setKey(key)
 		end
-		if _uG.haveMB then _uG:_setMB(_uH.mb == true) end
+		if el.haveMB then el:_setMB(extras.mb == true) end
 	end
 
-	function _rO:_snapshot()
-		local _uL, _uM = {}, {}
-		for _uN, _uO in ipairs(self._allList) do
-			if _uO._serialize then _uL[_uO.flag] = _uO:_serialize() end
-			if _uO._hasOptions then
-				local _uP = {}
-				if _uO._key then _uP.key = _uO._key.Name end
-				if _uO._mbOn then _uP.mb = true end
-				_uM[_uO.flag] = _uP
+	function Window:_snapshot()
+		local values, extras = {}, {}
+		for _, el in ipairs(self._allList) do
+			if el._serialize then values[el.flag] = el:_serialize() end
+			if el._hasOptions then
+				local entry = {}
+				if el._key then entry.key = el._key.Name end
+				if el._mbOn then entry.mb = true end
+				extras[el.flag] = entry
 			end
 		end
-		return _uL, _uM
+		return values, extras
 	end
 
-	function _rO:_writeSettings()
-		_u.ensure(self._paths)
-		_u.write(self._paths.settings, self._store.settings)
+	function Window:_writeSettings()
+		S.ensure(self._paths)
+		S.write(self._paths.settings, self._store.settings)
 	end
 
-	function _rO:_writeLast()
-		_u.ensure(self._paths)
-		_u.write(self._paths.extras .. "/LastSession.json", self._store.last)
+	function Window:_writeLast()
+		S.ensure(self._paths)
+		S.write(self._paths.extras .. "/LastSession.json", self._store.last)
 	end
 
-	function _rO:_writeWindow()
-		_u.ensure(self._paths)
-		_u.write(self._paths.extras .. "/Window.json", self._store.window)
+	function Window:_writeWindow()
+		S.ensure(self._paths)
+		S.write(self._paths.extras .. "/Window.json", self._store.window)
 	end
 
-	
-	function _rO:_changed()
+	-- remembers the last session (a second and a half after the last change)
+	function Window:_changed()
 		if self._flushQueued or self._unloaded then return end
 		self._flushQueued = true
 		task.delay(1.5, function()
 			self._flushQueued = false
 			if self._unloaded then return end
-			local _uQ, _uR = self:_snapshot()
-			for _uS, _uT in pairs(_uQ) do self._store.last.values[_uS] = _uT end
-			for _uU, _uV in pairs(_uR) do self._store.last.extras[_uU] = _uV end
+			local values, extras = self:_snapshot()
+			for flag, value in pairs(values) do self._store.last.values[flag] = value end
+			for flag, entry in pairs(extras) do self._store.last.extras[flag] = entry end
 			self:_writeLast()
-			
+			-- Auto Save: the picked configuration follows every change
 			if self._settings.autoSave and self._settings.autoSaveName ~= "" then
 				self:_autoSaveConfig(self._settings.autoSaveName)
 			end
 		end)
 	end
 
-	function _rO:_saveSettings()
-		local _uW = self._settings
+	function Window:_saveSettings()
+		local s = self._settings
 		self._store.settings = {
-			autoLoad = _uW.autoLoad, protect = _uW.protect, hidePill = _uW.hidePill,
-			notifications = _uW.notifications, reopen = _uW.reopen,
-			autoLoadConfig = _uW.autoLoadConfig, autoLoadConfigName = _uW.autoLoadConfigName,
-			autoSave = _uW.autoSave, autoSaveName = _uW.autoSaveName, showKeybinds = _uW.showKeybinds,
+			autoLoad = s.autoLoad, protect = s.protect, hidePill = s.hidePill,
+			notifications = s.notifications, reopen = s.reopen,
+			autoLoadConfig = s.autoLoadConfig, autoLoadConfigName = s.autoLoadConfigName,
+			autoSave = s.autoSave, autoSaveName = s.autoSaveName, showKeybinds = s.showKeybinds,
 		}
 		self:_writeSettings()
 	end
 
-	function _rO:Get(_uX)
-		return self._values[_uX]
+	function Window:Get(flag)
+		return self._values[flag]
 	end
 
-	function _rO:Set(_uY, _uZ)
-		local _va = self._all[_uY]
-		if not _va then return false end
-		_va:_set(_uZ)
+	function Window:Set(flag, value)
+		local el = self._all[flag]
+		if not el then return false end
+		el:_set(value)
 		return true
 	end
 
-	
-	
-	function _rO:_autoSaveConfig(_vb)
-		local _vc = _u.configs(self._paths)[_vb] or _u.configPath(self._paths, _vb)
-		local _vd = _u.read(_vc)
-		local _ve = type(_vd.values) == "table" and _vd.values or {}
-		local _vf = type(_vd.extras) == "table" and _vd.extras or {}
-		local _vg, _vh = self:_snapshot()
-		for _vi, _vj in pairs(_vg) do _ve[_vi] = _vj end
-		for _vk, _vl in pairs(_vh) do _vf[_vk] = _vl end
-		_u.ensure(self._paths)
-		_u.write(_vc, { values = _ve, extras = _vf })
+	-- writes the current values into an existing configuration without dropping the components that
+	-- are not created yet (so a half-built window can never wipe a configuration)
+	function Window:_autoSaveConfig(name)
+		local path = S.configs(self._paths)[name] or S.configPath(self._paths, name)
+		local config = S.read(path)
+		local values = type(config.values) == "table" and config.values or {}
+		local extras = type(config.extras) == "table" and config.extras or {}
+		local nowValues, nowExtras = self:_snapshot()
+		for flag, value in pairs(nowValues) do values[flag] = value end
+		for flag, entry in pairs(nowExtras) do extras[flag] = entry end
+		S.ensure(self._paths)
+		S.write(path, { values = values, extras = extras })
 	end
 
-	function _rO:Save(_vm)
-		_vm = tostring(_vm or "default")
-		local _vn, _vo = self:_snapshot()
-		_u.ensure(self._paths)
-		return _u.write(_u.configPath(self._paths, _vm), { values = _vn, extras = _vo })
+	function Window:Save(name)
+		name = tostring(name or "default")
+		local values, extras = self:_snapshot()
+		S.ensure(self._paths)
+		return S.write(S.configPath(self._paths, name), { values = values, extras = extras })
 	end
 
-	function _rO:Load(_vp)
-		_vp = tostring(_vp)
-		local _vq = _u.configs(self._paths)[_vp] or _u.configPath(self._paths, _vp)
-		local _vr = _u.read(_vq)
-		if type(_vr.values) ~= "table" and type(_vr.extras) ~= "table" then return false end
-		for _vs, _vt in pairs(_vr.values or {}) do
-			local _vu = self._all[_vs]
-			if _vu then self:_applyData(_vu, _vt) end
+	function Window:Load(name)
+		name = tostring(name)
+		local path = S.configs(self._paths)[name] or S.configPath(self._paths, name)
+		local config = S.read(path)
+		if type(config.values) ~= "table" and type(config.extras) ~= "table" then return false end
+		for flag, data in pairs(config.values or {}) do
+			local el = self._all[flag]
+			if el then self:_applyData(el, data) end
 		end
-		for _vv, _vw in pairs(_vr.extras or {}) do
-			local _vx = self._all[_vv]
-			if _vx and type(_vw) == "table" then self:_applyExtras(_vx, _vw) end
+		for flag, entry in pairs(config.extras or {}) do
+			local el = self._all[flag]
+			if el and type(entry) == "table" then self:_applyExtras(el, entry) end
 		end
 		return true
 	end
 
-	
-	function _rO:ListConfigs()
-		local _vy = {}
-		for _vz in pairs(_u.configs(self._paths)) do _vy[#_vy + 1] = _vz end
-		table.sort(_vy)
-		return _vy
+	-- the names of the files in the Configs folder ("My-Config.json" is listed as "My Config")
+	function Window:ListConfigs()
+		local names = {}
+		for name in pairs(S.configs(self._paths)) do names[#names + 1] = name end
+		table.sort(names)
+		return names
 	end
 
-	function _rO:DeleteConfig(_vA)
-		local _vB = _u.configs(self._paths)[tostring(_vA)]
-		if not _vB then return false end
-		return _u.delete(_vB)
+	function Window:DeleteConfig(name)
+		local path = S.configs(self._paths)[tostring(name)]
+		if not path then return false end
+		return S.delete(path)
 	end
 
-	function _rO:_resetElement(_vC)
-		if _vC._serialize and _vC._default ~= nil and _vC:_load(_vC._default) then _vC:_fire() end
-		if _vC._hasOptions then
-			if _vC.haveKeybinds then _vC:_setKey(nil) end
-			if _vC.haveMB then _vC:_setMB(false) end
+	function Window:_resetElement(el)
+		if el._serialize and el._default ~= nil and el:_load(el._default) then el:_fire() end
+		if el._hasOptions then
+			if el.haveKeybinds then el:_setKey(nil) end
+			if el.haveMB then el:_setMB(false) end
 		end
 	end
 
-	
-	function _rO:_resetAll()
-		for _vD, _vE in ipairs(self._allList) do self:_resetElement(_vE) end
-		for _vF, _vG in ipairs(self._settingEls) do self:_resetElement(_vG) end
+	-- every component back to the value it was created with (callbacks run)
+	function Window:_resetAll()
+		for _, el in ipairs(self._allList) do self:_resetElement(el) end
+		for _, el in ipairs(self._settingEls) do self:_resetElement(el) end
 	end
 
-	function _rO:_destroy()
+	function Window:_destroy()
 		if self._unloaded then return end
 		self._unloaded = true
 		if self._menu then self._menu.close() end
-		for _vH, _vI in ipairs(self._allList) do
-			if _vI._setMB then _vI:_setMB(false) end
-			_t.remove(_vI)
+		for _, el in ipairs(self._allList) do
+			if el._setMB then el:_setMB(false) end
+			K.remove(el)
 		end
-		for _vJ, _vK in ipairs(self._settingEls) do _t.remove(_vK) end
-		for _vL, _vM in ipairs(self._conns) do _vM:Disconnect() end
+		for _, el in ipairs(self._settingEls) do K.remove(el) end
+		for _, connection in ipairs(self._conns) do connection:Disconnect() end
 		table.clear(self._conns)
-		if _s.state then _s.finish(_s.state) end
+		if D.state then D.finish(D.state) end
 		if self._holder then self._holder:Destroy() end
 		if self._pillGui then self._pillGui:Destroy() end
 		if self._kb then self._kb.panel:Destroy() end
-		local _vN = table.find(_h.Windows, self)
-		if _vN then table.remove(_h.Windows, _vN) end
-		if #_h.Windows == 0 then
-			for _vO, _vP in ipairs(_dp) do _vP:Disconnect() end
-			table.clear(_dp)
-			_do = false
-			_r.destroyGui()
+		local at = table.find(Library.Windows, self)
+		if at then table.remove(Library.Windows, at) end
+		if #Library.Windows == 0 then
+			for _, connection in ipairs(connections) do connection:Disconnect() end
+			table.clear(connections)
+			initialized = false
+			U.destroyGui()
 		end
 	end
 
-	
-	function _rO:Unload()
+	-- every component back to default, then the window (and its mobile buttons) is gone
+	function Window:Unload()
 		if self._unloaded then return end
 		self:_resetAll()
 		self:_destroy()
 	end
 
-	
-	
-	
-	function _rO:_setOpen(_vQ)
-		if self._unloaded or self._open == _vQ then return end
-		self._open = _vQ
+	----------------------------------------------------------------
+	-- Open / closed (mobile: a pill, PC: a keybind)
+	----------------------------------------------------------------
+	function Window:_setOpen(state)
+		if self._unloaded or self._open == state then return end
+		self._open = state
 		if self._menu then self._menu.close() end
 		self:_closeSearch()
-		if _s.state then _s.finish(_s.state) end
+		if D.state then D.finish(D.state) end
 		self._openToken += 1
-		local _vR = self._openToken
+		local mine = self._openToken
 
-		if _vQ then
+		if state then
 			self._holder.Visible = true
 			self._popScale.Scale = 0.9
-			_r.tween(self._popScale, 0.4, { Scale = 1 }, "settle")
+			U.tween(self._popScale, 0.4, { Scale = 1 }, "settle")
 			self:_pillHide()
 		else
-			_r.tween(self._popScale, 0.2, { Scale = 0.9 }, "exit")
+			U.tween(self._popScale, 0.2, { Scale = 0.9 }, "exit")
 			task.delay(0.28, function()
-				if not self._open and _vR == self._openToken and self._holder.Parent then
+				if not self._open and mine == self._openToken and self._holder.Parent then
 					self._holder.Visible = false
 				end
 			end)
@@ -4370,470 +4434,470 @@ local _AS = (function()
 		end
 	end
 
-	function _rO:_toggleOpen()
+	function Window:_toggleOpen()
 		self:_setOpen(not self._open)
 	end
 
-	
-	function _rO:_applyMode(_vS)
-		if self._layoutHeader then self:_layoutHeader(_vS) end
+	-- PC or mobile changed: the close button and the pill follow, with animations
+	function Window:_applyMode(animate)
+		if self._layoutHeader then self:_layoutHeader(animate) end
 		if not self._open then
 			if self._mobile then self:_pillShow() else self:_pillHide() end
 		end
 	end
 
-	
-	function _x.mode(_vT)
-		local function _vU(_vV)
-			if _vV == Enum.UserInputType.Touch or _vV.Name:find("^Gamepad") then return true end
-			if _vV == Enum.UserInputType.Keyboard or _vV.Name:find("^Mouse") then return false end
+	-- touch and controller = mobile, keyboard and mouse = PC; it follows whatever was used last
+	function W.mode(window)
+		local function classify(inputType)
+			if inputType == Enum.UserInputType.Touch or inputType.Name:find("^Gamepad") then return true end
+			if inputType == Enum.UserInputType.Keyboard or inputType.Name:find("^Mouse") then return false end
 			return nil
 		end
 
-		local _vW = _vU(_d:GetLastInputType())
-		if _vW == nil then
-			_vW = _d.TouchEnabled and not _d.KeyboardEnabled
+		local mobile = classify(UserInputService:GetLastInputType())
+		if mobile == nil then
+			mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 		end
-		_vT._mobile = _vW
+		window._mobile = mobile
 
-		_vT._conns[#_vT._conns + 1] = _d.LastInputTypeChanged:Connect(function(_vX)
-			local _vY = _vU(_vX)
-			if _vY == nil or _vY == _vT._mobile then return end
-			_vT._mobile = _vY
-			_vT:_applyMode(true)
+		window._conns[#window._conns + 1] = UserInputService.LastInputTypeChanged:Connect(function(inputType)
+			local result = classify(inputType)
+			if result == nil or result == window._mobile then return end
+			window._mobile = result
+			window:_applyMode(true)
 		end)
 	end
 
-	
-	function _x.pill(_vZ, _wa)
-		local _wb = _r.gui()
-		local _wc = _vZ.Name
-		local _wd = _r.hasIcon(_wa.icon)
-		local _we = math.min(_g:GetTextSize(_wc, 13, Enum.Font.GothamBold, Vector2.new(1000, 20)).X, 170)
-		local _wf = 14 + (_wd and 28 or 0)
-		local _wg = _wf + _we + 12 + 18 + 14
+	-- the small pill at the top center: icon + title + the cropped icon. Click anywhere to reopen.
+	function W.pill(window, config)
+		local gui = U.gui()
+		local title = window.Name
+		local hasLogo = U.hasIcon(config.icon)
+		local textWidth = math.min(TextService:GetTextSize(title, 13, Enum.Font.GothamBold, Vector2.new(1000, 20)).X, 170)
+		local leftPad = 14 + (hasLogo and 28 or 0)
+		local width = leftPad + textWidth + 12 + 18 + 14
 
-		local _wh = _r.make("CanvasGroup", {
+		local pill = U.make("CanvasGroup", {
 			Name = "Pill",
 			AnchorPoint = Vector2.new(0.5, 0),
 			Position = UDim2.new(0.5, 0, 0, -60),
-			Size = UDim2.fromOffset(_wg, 36),
-			BackgroundColor3 = _q.card,
-			BackgroundTransparency = _q.alpha,
+			Size = UDim2.fromOffset(width, 36),
+			BackgroundColor3 = T.card,
+			BackgroundTransparency = T.alpha,
 			GroupTransparency = 0,
 			Visible = false,
-		}, _wb)
-		_r.corner(_wh, 18)
-		
-		local _wi = _r.stroke(_wh, _q.white, 0.88)
-		if _wd then
-			_r.make("ImageLabel", {
+		}, gui)
+		U.corner(pill, 18)
+		-- the outline belongs to the pill itself, not to its contents, so hiding has to fade it too
+		local pillStroke = U.stroke(pill, T.white, 0.88)
+		if hasLogo then
+			U.make("ImageLabel", {
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.new(0, 14, 0.5, 0),
 				Size = UDim2.fromOffset(20, 20),
 				BackgroundTransparency = 1,
-				Image = _r.assetUrl(_wa.icon),
+				Image = U.assetUrl(config.icon),
 				ScaleType = Enum.ScaleType.Fit,
-			}, _wh)
+			}, pill)
 		end
-		_r.label(_wh, {
-			Position = UDim2.fromOffset(_wf, 0),
-			Size = UDim2.fromOffset(_we, 36),
-			Text = _wc,
+		U.label(pill, {
+			Position = UDim2.fromOffset(leftPad, 0),
+			Size = UDim2.fromOffset(textWidth, 36),
+			Text = title,
 			TextSize = 13,
 			Font = Enum.Font.GothamBold,
 		})
-		_r.make("ImageLabel", {
+		U.make("ImageLabel", {
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(1, -14, 0.5, 0),
 			Size = UDim2.fromOffset(18, 18),
 			BackgroundTransparency = 1,
-			Image = _r.assetUrl(_j),
-			ImageColor3 = _q.sub,
+			Image = U.assetUrl(ICON_CLOSE_CROPPED),
+			ImageColor3 = T.sub,
 			ScaleType = Enum.ScaleType.Fit,
-		}, _wh)
+		}, pill)
 
-		
-		local _wj = _r.button(_wh, { Name = "Hit", Size = UDim2.fromScale(1, 1), ZIndex = 10 })
-		local function _wk() _vZ:_setOpen(true) end
-		_wj.Activated:Connect(_wk)
-		_wj.InputBegan:Connect(function(_wl)
-			if _r.isPress(_wl) then _wk() end
+		-- the click area: the whole pill, on top of everything in it
+		local hit = U.button(pill, { Name = "Hit", Size = UDim2.fromScale(1, 1), ZIndex = 10 })
+		local function reopen() window:_setOpen(true) end
+		hit.Activated:Connect(reopen)
+		hit.InputBegan:Connect(function(input)
+			if U.isPress(input) then reopen() end
 		end)
 
-		_vZ._pillGui = _wh
-		local _wm = 0
+		window._pillGui = pill
+		local token = 0
 
-		
-		function _vZ:_pillRefresh(_wn)
-			local _wo = self._settings.hidePill
-			local _wp = _wo and 0.995 or 0
-			local _wq = _wo and 1 or 0.88
-			if _wn then
-				_r.tween(_wh, 0.3, { GroupTransparency = _wp }, "fade")
-				_r.tween(_wi, 0.3, { Transparency = _wq }, "fade")
+		-- "Hide Mobile Pill": it stays there and stays clickable, you just can't see it
+		function window:_pillRefresh(animate)
+			local hidden = self._settings.hidePill
+			local target = hidden and 0.995 or 0
+			local strokeTarget = hidden and 1 or 0.88
+			if animate then
+				U.tween(pill, 0.3, { GroupTransparency = target }, "fade")
+				U.tween(pillStroke, 0.3, { Transparency = strokeTarget }, "fade")
 			else
-				_wh.GroupTransparency = _wp
-				_wi.Transparency = _wq
+				pill.GroupTransparency = target
+				pillStroke.Transparency = strokeTarget
 			end
 		end
 
-		function _vZ:_pillShow()
-			_wm += 1
-			_wh.Visible = true
+		function window:_pillShow()
+			token += 1
+			pill.Visible = true
 			self:_pillRefresh(false)
-			_r.tween(_wh, 0.45, { Position = UDim2.new(0.5, 0, 0, 8) }, "expo")
+			U.tween(pill, 0.45, { Position = UDim2.new(0.5, 0, 0, 8) }, "expo")
 		end
 
-		function _vZ:_pillHide()
-			_wm += 1
-			local _wr = _wm
-			_r.tween(_wh, 0.25, { Position = UDim2.new(0.5, 0, 0, -60) }, "exit")
+		function window:_pillHide()
+			token += 1
+			local mine = token
+			U.tween(pill, 0.25, { Position = UDim2.new(0.5, 0, 0, -60) }, "exit")
 			task.delay(0.34, function()
-				if _wm == _wr then _wh.Visible = false end
+				if token == mine then pill.Visible = false end
 			end)
 		end
 	end
 
-	
-	
-	
-	function _x.shell(_ws, _wt)
-		local _wu = _r.gui()
-		local _wv = _ws._conns
-		local _ww, _wx, _wy = _p.HEADER_H, _p.SIDEBAR_W, _p.PANEL_PAD
-		local _wz = _p.SCREEN_MARGIN
+	----------------------------------------------------------------
+	-- The window shell: glow, body, drag bar, resize corner
+	----------------------------------------------------------------
+	function W.shell(window, config)
+		local gui = U.gui()
+		local conns = window._conns
+		local HEADER_H, SIDEBAR_W, PAD = C.HEADER_H, C.SIDEBAR_W, C.PANEL_PAD
+		local MARGIN = C.SCREEN_MARGIN
 
-		local function _wA() return _ws._settings.protect ~= false end
+		local function protect() return window._settings.protect ~= false end
 
-		local function _wB(_wC)
-			local _wD = _r.viewport()
-			local _wE, _wF = _p.MAX_SIZE.X, _p.MAX_SIZE.Y
-			if _wA() then
-				_wE = math.min(_wE, _wD.X - _wz * 2)
-				_wF = math.min(_wF, _wD.Y - _wz * 2 - _p.BAR_BELOW)
+		local function fit(size)
+			local v = U.viewport()
+			local maxX, maxY = C.MAX_SIZE.X, C.MAX_SIZE.Y
+			if protect() then
+				maxX = math.min(maxX, v.X - MARGIN * 2)
+				maxY = math.min(maxY, v.Y - MARGIN * 2 - C.BAR_BELOW)
 			end
-			return Vector2.new(math.max(1, math.min(_wC.X, _wE)), math.max(1, math.min(_wC.Y, _wF)))
+			return Vector2.new(math.max(1, math.min(size.X, maxX)), math.max(1, math.min(size.Y, maxY)))
 		end
 
-		
-		
-		local function _wG(_wH, _wI)
-			local _wJ = _r.viewport()
-			local _wK = _wI / 2
-			local _wL, _wM, _wN, _wO
-			if _wA() then
-				_wL, _wM = _wK.X + _wz, _wJ.X - _wK.X - _wz
-				_wN, _wO = _wK.Y + _wz, _wJ.Y - _wK.Y - _wz - _p.BAR_BELOW
+		-- Off Screen Protection on: the whole window stays on screen.
+		-- Off: it can hang over the edges, but the drag bar stays reachable.
+		local function clampCenter(center, size)
+			local v = U.viewport()
+			local half = size / 2
+			local minX, maxX, minY, maxY
+			if protect() then
+				minX, maxX = half.X + MARGIN, v.X - half.X - MARGIN
+				minY, maxY = half.Y + MARGIN, v.Y - half.Y - MARGIN - C.BAR_BELOW
 			else
-				_wL, _wM = 10, _wJ.X - 10
-				_wN, _wO = 60 - _wK.Y, _wJ.Y - _p.BAR_BELOW - 4 - _wK.Y
+				minX, maxX = 10, v.X - 10
+				minY, maxY = 60 - half.Y, v.Y - C.BAR_BELOW - 4 - half.Y
 			end
 			return Vector2.new(
-				math.clamp(_wH.X, _wL, math.max(_wL, _wM)),
-				math.clamp(_wH.Y, _wN, math.max(_wN, _wO))
+				math.clamp(center.X, minX, math.max(minX, maxX)),
+				math.clamp(center.Y, minY, math.max(minY, maxY))
 			)
 		end
 
-		local _wP = _wB(_p.START_SIZE)
-		local _wQ = _r.viewport()
-		local _wR = Vector2.new(_wQ.X / 2, (_wQ.Y - _p.BAR_BELOW) / 2)
-		local _wS = _ws._store.window
-		if type(_wS) == "table" and tonumber(_wS.x) and tonumber(_wS.y) then
-			_wR = Vector2.new(_wQ.X * _wS.x, _wQ.Y * _wS.y)
+		local startSize = fit(C.START_SIZE)
+		local v0 = U.viewport()
+		local center = Vector2.new(v0.X / 2, (v0.Y - C.BAR_BELOW) / 2)
+		local saved = window._store.window
+		if type(saved) == "table" and tonumber(saved.x) and tonumber(saved.y) then
+			center = Vector2.new(v0.X * saved.x, v0.Y * saved.y)
 		end
-		_wR = _wG(_wR, _wP)
+		center = clampCenter(center, startSize)
 
-		local _wT, _wU = _wP, _wR
-		local _wV, _wW = _wP, _wR
-		local _wX, _wY = false, false
+		local sizeTarget, posTarget = startSize, center
+		local sizeCur, posCur = startSize, center
+		local dragging, resizing = false, false
 
-		local _wZ = _r.make("Frame", {
+		local holder = U.make("Frame", {
 			Name = "Window",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromOffset(_wR.X, _wR.Y),
-			Size = UDim2.fromOffset(_wP.X, _wP.Y),
+			Position = UDim2.fromOffset(center.X, center.Y),
+			Size = UDim2.fromOffset(startSize.X, startSize.Y),
 			BackgroundTransparency = 1,
-		}, _wu)
-		local _xa = _r.make("UIScale", { Scale = 0.92 }, _wZ)
-		_r.tween(_xa, 0.5, { Scale = 1 }, "settle")
-		_ws._holder, _ws._popScale = _wZ, _xa
+		}, gui)
+		local popScale = U.make("UIScale", { Scale = 0.92 }, holder)
+		U.tween(popScale, 0.5, { Scale = 1 }, "settle")
+		window._holder, window._popScale = holder, popScale
 
-		
-		local function _xb(_xc, _xd, _xe, _xf, _xg)
-			local _xh = _r.make("ImageLabel", {
-				Name = _xc,
+		-- depth: a dark drop shadow below the window and a very faint light glow around it (9-sliced soft images)
+		local function addGlow(name, color, transparency, spread, offsetY)
+			local image = U.make("ImageLabel", {
+				Name = name,
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, _xg),
-				Size = UDim2.new(1, _xf * 2, 1, _xf * 2),
+				Position = UDim2.new(0.5, 0, 0.5, offsetY),
+				Size = UDim2.new(1, spread * 2, 1, spread * 2),
 				BackgroundTransparency = 1,
-				Image = _o,
-				ImageColor3 = _xd,
-				ImageTransparency = _xe,
+				Image = GLOW_ASSET,
+				ImageColor3 = color,
+				ImageTransparency = transparency,
 				ScaleType = Enum.ScaleType.Stretch,
 				ZIndex = 0,
-			}, _wZ)
+			}, holder)
 			task.spawn(function()
-				local _xi = os.clock() + 5
-				while _xh.Parent and os.clock() < _xi do
-					local _xj, _xk = pcall(function() return _xh.ContentImageSize end)
-					if not _xj then return end
-					if _xk.X > 0 and _xk.Y > 0 then
-						local _xl, _xm = _xk.X * _p.GLOW_SLICE, _xk.Y * _p.GLOW_SLICE
-						_xh.SliceCenter = Rect.new(_xl, _xm, _xk.X - _xl, _xk.Y - _xm)
-						_xh.SliceScale = math.max(_xf, 1) / _xl
-						_xh.ScaleType = Enum.ScaleType.Slice
+				local deadline = os.clock() + 5
+				while image.Parent and os.clock() < deadline do
+					local ok, size = pcall(function() return image.ContentImageSize end)
+					if not ok then return end
+					if size.X > 0 and size.Y > 0 then
+						local sx, sy = size.X * C.GLOW_SLICE, size.Y * C.GLOW_SLICE
+						image.SliceCenter = Rect.new(sx, sy, size.X - sx, size.Y - sy)
+						image.SliceScale = math.max(spread, 1) / sx
+						image.ScaleType = Enum.ScaleType.Slice
 						return
 					end
 					task.wait(0.05)
 				end
 			end)
-			return _xh
+			return image
 		end
-		local _xn = _xb("Shadow", Color3.new(0, 0, 0), 0.42, 40, 14)
-		_xb("Glow", _q.white, 1 - _p.GLOW_BRIGHTNESS, _p.GLOW_SPREAD, 0)
+		local shadow = addGlow("Shadow", Color3.new(0, 0, 0), 0.42, 40, 14)
+		addGlow("Glow", T.white, 1 - C.GLOW_BRIGHTNESS, C.GLOW_SPREAD, 0)
 
-		
-		local _xo = _r.make("Frame", {
+		-- the body (gray, a little see-through)
+		local root = U.make("Frame", {
 			Name = "Body",
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = _q.base,
-			BackgroundTransparency = _q.baseAlpha,
+			BackgroundColor3 = T.base,
+			BackgroundTransparency = T.baseAlpha,
 			BorderSizePixel = 0,
 			ClipsDescendants = true,
 			ZIndex = 1,
-		}, _wZ)
-		_r.corner(_xo, 16)
-		_r.rim(_xo, 0.76, 0.94)
-		_ws._root = _xo
+		}, holder)
+		U.corner(root, 16)
+		U.rim(root, 0.76, 0.94)
+		window._root = root
 
-		
-		local _xp = _r.make("Frame", {
+		-- the lighter panel on the right: its top strip holds search + close, the rest is the page
+		local panel = U.make("Frame", {
 			Name = "Panel",
-			Position = UDim2.new(0, _wx, 0, _wy),
-			Size = UDim2.new(1, -(_wx + _wy), 1, -_wy * 2),
-			BackgroundColor3 = _q.panel,
-			BackgroundTransparency = _q.panelAlpha,
+			Position = UDim2.new(0, SIDEBAR_W, 0, PAD),
+			Size = UDim2.new(1, -(SIDEBAR_W + PAD), 1, -PAD * 2),
+			BackgroundColor3 = T.panel,
+			BackgroundTransparency = T.panelAlpha,
 			BorderSizePixel = 0,
 			ZIndex = 2,
-		}, _xo)
-		_r.corner(_xp, 12)
-		_r.rim(_xp, 0.92, 0.97, true)
-		
-		local _xq = _r.make("Frame", {
+		}, root)
+		U.corner(panel, 12)
+		U.rim(panel, 0.92, 0.97, true)
+		-- the line under the top bar fades out toward both ends
+		local topLine = U.make("Frame", {
 			Name = "TopLine",
-			Position = UDim2.fromOffset(0, _ww - _wy - 1),
+			Position = UDim2.fromOffset(0, HEADER_H - PAD - 1),
 			Size = UDim2.new(1, 0, 0, 1),
-			BackgroundColor3 = _q.line,
+			BackgroundColor3 = T.line,
 			BorderSizePixel = 0,
 			ZIndex = 3,
-		}, _xp)
-		_r.make("UIGradient", {
+		}, panel)
+		U.make("UIGradient", {
 			Transparency = NumberSequence.new({
 				NumberSequenceKeypoint.new(0, 1),
 				NumberSequenceKeypoint.new(0.12, 0),
 				NumberSequenceKeypoint.new(0.88, 0),
 				NumberSequenceKeypoint.new(1, 1),
 			}),
-		}, _xq)
-		_ws._content = _r.make("Frame", {
+		}, topLine)
+		window._content = U.make("Frame", {
 			Name = "Content",
-			Position = UDim2.fromOffset(0, _ww - _wy),
-			Size = UDim2.new(1, 0, 1, -(_ww - _wy)),
+			Position = UDim2.fromOffset(0, HEADER_H - PAD),
+			Size = UDim2.new(1, 0, 1, -(HEADER_H - PAD)),
 			BackgroundTransparency = 1,
 			ClipsDescendants = true,
 			ZIndex = 3,
-		}, _xp)
-		_ws._panel = _xp
-		
-		_ws._pageFade = _r.make("Frame", {
+		}, panel)
+		window._panel = panel
+		-- a cover that fades away over a page when you switch tabs (a soft cross-fade)
+		window._pageFade = U.make("Frame", {
 			Name = "PageFade",
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = _q.panel,
+			BackgroundColor3 = T.panel,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ZIndex = 30,
-		}, _ws._content)
+		}, window._content)
 
-		_ws._sidebar = _r.make("Frame", {
+		window._sidebar = U.make("Frame", {
 			Name = "Sidebar",
-			Position = UDim2.fromOffset(0, _ww),
-			Size = UDim2.new(0, _wx, 1, -_ww),
+			Position = UDim2.fromOffset(0, HEADER_H),
+			Size = UDim2.new(0, SIDEBAR_W, 1, -HEADER_H),
 			BackgroundTransparency = 1,
 			ZIndex = 2,
-		}, _xo)
+		}, root)
 
-		
-		local _xr = _r.button(_wZ, {
+		-- drag bar: outside the body, just below it
+		local dragHit = U.button(holder, {
 			Name = "DragHit",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(0.5, 0, 1, _p.BAR_DISTANCE),
-			Size = UDim2.fromOffset(_p.BAR_HIT.X, _p.BAR_HIT.Y),
+			Position = UDim2.new(0.5, 0, 1, C.BAR_DISTANCE),
+			Size = UDim2.fromOffset(C.BAR_HIT.X, C.BAR_HIT.Y),
 			ZIndex = 5,
 		})
-		local _xs = _r.make("Frame", {
+		local bar = U.make("Frame", {
 			Name = "Bar",
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
-			Size = UDim2.fromOffset(_p.BAR_SIZE.X, _p.BAR_SIZE.Y),
-			BackgroundColor3 = _q.white,
-			BackgroundTransparency = _p.BAR_IDLE,
+			Size = UDim2.fromOffset(C.BAR_SIZE.X, C.BAR_SIZE.Y),
+			BackgroundColor3 = T.white,
+			BackgroundTransparency = C.BAR_IDLE,
 			BorderSizePixel = 0,
 			ZIndex = 5,
-		}, _xr)
-		_r.corner(_xs, UDim.new(1, 0))
+		}, dragHit)
+		U.corner(bar, UDim.new(1, 0))
 
-		
-		local _xt = _r.button(_xo, {
+		-- resize corner: a hollow quarter circle drawn with round dots
+		local handle = U.button(root, {
 			Name = "ResizeHandle",
 			AnchorPoint = Vector2.new(1, 1),
 			Position = UDim2.new(1, 0, 1, 0),
 			Size = UDim2.fromOffset(34, 34),
 			ZIndex = 8,
 		})
-		local _xu = math.ceil(_p.ICON_R + _p.ICON_THICK)
-		local _xv = _r.make("CanvasGroup", {
+		local boxSize = math.ceil(C.ICON_R + C.ICON_THICK)
+		local iconGroup = U.make("CanvasGroup", {
 			Name = "Icon",
 			AnchorPoint = Vector2.new(1, 1),
-			Position = UDim2.new(1, -_p.ICON_INSET, 1, -_p.ICON_INSET),
-			Size = UDim2.fromOffset(_xu, _xu),
+			Position = UDim2.new(1, -C.ICON_INSET, 1, -C.ICON_INSET),
+			Size = UDim2.fromOffset(boxSize, boxSize),
 			BackgroundTransparency = 1,
-			GroupTransparency = _p.ICON_IDLE,
+			GroupTransparency = C.ICON_IDLE,
 			ZIndex = 8,
-		}, _xt)
+		}, handle)
 		do
-			local _xw = _p.ICON_THICK / 2
-			local _xx = math.max(8, math.ceil((math.pi / 2 * _p.ICON_R) / (_p.ICON_THICK / 3)))
-			for _xy = 0, _xx do
-				local _xz = (math.pi / 2) * (_xy / _xx)
-				local _xA = _r.make("Frame", {
+			local half = C.ICON_THICK / 2
+			local steps = math.max(8, math.ceil((math.pi / 2 * C.ICON_R) / (C.ICON_THICK / 3)))
+			for step = 0, steps do
+				local angle = (math.pi / 2) * (step / steps)
+				local dot = U.make("Frame", {
 					AnchorPoint = Vector2.new(0.5, 0.5),
-					Position = UDim2.fromOffset(_xw + _p.ICON_R * math.cos(_xz), _xw + _p.ICON_R * math.sin(_xz)),
-					Size = UDim2.fromOffset(_p.ICON_THICK, _p.ICON_THICK),
-					BackgroundColor3 = _q.white,
+					Position = UDim2.fromOffset(half + C.ICON_R * math.cos(angle), half + C.ICON_R * math.sin(angle)),
+					Size = UDim2.fromOffset(C.ICON_THICK, C.ICON_THICK),
+					BackgroundColor3 = T.white,
 					BorderSizePixel = 0,
 					ZIndex = 8,
-				}, _xv)
-				_r.corner(_xA, UDim.new(1, 0))
+				}, iconGroup)
+				U.corner(dot, UDim.new(1, 0))
 			end
 		end
 
-		local function _xB()
-			local _xC = _r.viewport()
-			_ws._store.window = { x = _wU.X / _xC.X, y = _wU.Y / _xC.Y }
-			_ws:_writeWindow()
+		local function saveWindowPosition()
+			local v = U.viewport()
+			window._store.window = { x = posTarget.X / v.X, y = posTarget.Y / v.Y }
+			window:_writeWindow()
 		end
 
-		
-		local function _xD(_xE)
-			if _wX or _wY then return end
-			local _xF, _xG = _r.p2(_xE), _wU
-			local _xI = _s.begin(_xE, function(_xH)
-				_wU = _wG(_xG + (_r.p2(_xH) - _xF), _wT)
+		-- drag: from the bar below, or from the top bar (window._startDrag is used by the header)
+		local function startDrag(input)
+			if dragging or resizing then return end
+			local start, origin = U.p2(input), posTarget
+			local started = D.begin(input, function(moved)
+				posTarget = clampCenter(origin + (U.p2(moved) - start), sizeTarget)
 			end, function()
-				_wX = false
-				_r.tween(_xn, 0.35, { ImageTransparency = 0.42 }, "fade")
-				_r.tween(_xs, 0.3, { BackgroundTransparency = _p.BAR_IDLE, Size = UDim2.fromOffset(_p.BAR_SIZE.X, _p.BAR_SIZE.Y) }, "soft")
-				_xB()
+				dragging = false
+				U.tween(shadow, 0.35, { ImageTransparency = 0.42 }, "fade")
+				U.tween(bar, 0.3, { BackgroundTransparency = C.BAR_IDLE, Size = UDim2.fromOffset(C.BAR_SIZE.X, C.BAR_SIZE.Y) }, "soft")
+				saveWindowPosition()
 			end)
-			if not _xI then return end
-			_wX = true
-			_r.tween(_xn, 0.25, { ImageTransparency = 0.28 }, "soft")
-			_r.tween(_xs, 0.2, {
+			if not started then return end
+			dragging = true
+			U.tween(shadow, 0.25, { ImageTransparency = 0.28 }, "soft")
+			U.tween(bar, 0.2, {
 				BackgroundTransparency = 0.15,
-				Size = UDim2.fromOffset(_p.BAR_SIZE_ACTIVE.X, _p.BAR_SIZE_ACTIVE.Y),
+				Size = UDim2.fromOffset(C.BAR_SIZE_ACTIVE.X, C.BAR_SIZE_ACTIVE.Y),
 			}, "glide")
 		end
-		_ws._startDrag = _xD
-		_xr.InputBegan:Connect(function(_xJ)
-			if _r.isPress(_xJ) then _xD(_xJ) end
+		window._startDrag = startDrag
+		dragHit.InputBegan:Connect(function(input)
+			if U.isPress(input) then startDrag(input) end
 		end)
-		_xr.MouseEnter:Connect(function()
-			if not _wX then _r.tween(_xs, 0.2, { BackgroundTransparency = 0.3 }, "soft") end
+		dragHit.MouseEnter:Connect(function()
+			if not dragging then U.tween(bar, 0.2, { BackgroundTransparency = 0.3 }, "soft") end
 		end)
-		_xr.MouseLeave:Connect(function()
-			if not _wX then _r.tween(_xs, 0.25, { BackgroundTransparency = _p.BAR_IDLE }, "soft") end
+		dragHit.MouseLeave:Connect(function()
+			if not dragging then U.tween(bar, 0.25, { BackgroundTransparency = C.BAR_IDLE }, "soft") end
 		end)
 
-		
-		_xt.InputBegan:Connect(function(_xK)
-			if not _r.isPress(_xK) or _wX or _wY then return end
-			local _xL, _xM = _wT, _r.p2(_xK)
-			local _xN = _wU - _wT / 2
-			local _xU = _s.begin(_xK, function(_xO)
-				local _xP = _r.viewport()
-				local _xQ = _xL + (_r.p2(_xO) - _xM)
-				local _xR, _xS = _p.MAX_SIZE.X, _p.MAX_SIZE.Y
-				if _wA() then
-					_xR = math.min(_xR, _xP.X - _wz - _xN.X)
-					_xS = math.min(_xS, _xP.Y - _wz - _p.BAR_BELOW - _xN.Y)
+		-- resize (the corner)
+		handle.InputBegan:Connect(function(input)
+			if not U.isPress(input) or dragging or resizing then return end
+			local startSize2, start = sizeTarget, U.p2(input)
+			local topLeft = posTarget - sizeTarget / 2
+			local started = D.begin(input, function(moved)
+				local v = U.viewport()
+				local target = startSize2 + (U.p2(moved) - start)
+				local maxX, maxY = C.MAX_SIZE.X, C.MAX_SIZE.Y
+				if protect() then
+					maxX = math.min(maxX, v.X - MARGIN - topLeft.X)
+					maxY = math.min(maxY, v.Y - MARGIN - C.BAR_BELOW - topLeft.Y)
 				end
-				local _xT = Vector2.new(
-					math.clamp(_xQ.X, math.min(_p.MIN_SIZE.X, _xR), math.max(_p.MIN_SIZE.X, _xR)),
-					math.clamp(_xQ.Y, math.min(_p.MIN_SIZE.Y, _xS), math.max(_p.MIN_SIZE.Y, _xS))
+				local newSize = Vector2.new(
+					math.clamp(target.X, math.min(C.MIN_SIZE.X, maxX), math.max(C.MIN_SIZE.X, maxX)),
+					math.clamp(target.Y, math.min(C.MIN_SIZE.Y, maxY), math.max(C.MIN_SIZE.Y, maxY))
 				)
-				_wT = _xT
-				_wU = _xN + _xT / 2
+				sizeTarget = newSize
+				posTarget = topLeft + newSize / 2
 			end, function()
-				_wY = false
-				_r.tween(_xv, 0.3, { GroupTransparency = _p.ICON_IDLE }, "soft")
+				resizing = false
+				U.tween(iconGroup, 0.3, { GroupTransparency = C.ICON_IDLE }, "soft")
 			end)
-			if not _xU then return end
-			_wY = true
-			_r.tween(_xv, 0.2, { GroupTransparency = 0.05 }, "soft")
+			if not started then return end
+			resizing = true
+			U.tween(iconGroup, 0.2, { GroupTransparency = 0.05 }, "soft")
 		end)
-		_xt.MouseEnter:Connect(function()
-			if not _wY then _r.tween(_xv, 0.2, { GroupTransparency = 0.2 }, "soft") end
+		handle.MouseEnter:Connect(function()
+			if not resizing then U.tween(iconGroup, 0.2, { GroupTransparency = 0.2 }, "soft") end
 		end)
-		_xt.MouseLeave:Connect(function()
-			if not _wY then _r.tween(_xv, 0.25, { GroupTransparency = _p.ICON_IDLE }, "soft") end
+		handle.MouseLeave:Connect(function()
+			if not resizing then U.tween(iconGroup, 0.25, { GroupTransparency = C.ICON_IDLE }, "soft") end
 		end)
 
-		
-		_wv[#_wv + 1] = _b.RenderStepped:Connect(function(_xV)
-			_wT = _wB(_wT)
-			_wU = _wG(_wU, _wT)
-			local _xW = _wY and _p.RESIZE_FOLLOW_SPEED or _p.DRAG_FOLLOW_SPEED
-			local _xX = 1 - math.exp(-_xV * _xW)
-			_wV = _wB(_wV:Lerp(_wT, _xX))
-			_wW = _wG(_wW:Lerp(_wU, _xX), _wV)
-			_wZ.Size = UDim2.fromOffset(math.floor(_wV.X + 0.5), math.floor(_wV.Y + 0.5))
-			_wZ.Position = UDim2.fromOffset(math.floor(_wW.X + 0.5), math.floor(_wW.Y + 0.5))
+		-- smooth follow (same feel as the mobile buttons)
+		conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
+			sizeTarget = fit(sizeTarget)
+			posTarget = clampCenter(posTarget, sizeTarget)
+			local speed = resizing and C.RESIZE_FOLLOW_SPEED or C.DRAG_FOLLOW_SPEED
+			local alpha = 1 - math.exp(-dt * speed)
+			sizeCur = fit(sizeCur:Lerp(sizeTarget, alpha))
+			posCur = clampCenter(posCur:Lerp(posTarget, alpha), sizeCur)
+			holder.Size = UDim2.fromOffset(math.floor(sizeCur.X + 0.5), math.floor(sizeCur.Y + 0.5))
+			holder.Position = UDim2.fromOffset(math.floor(posCur.X + 0.5), math.floor(posCur.Y + 0.5))
 		end)
 	end
 
-	
-	
-	
-	function _x.header(_xY, _xZ)
-		local _ya = _xY._root
-		local _yb = _p.HEADER_H
-		local _yc = 180
+	----------------------------------------------------------------
+	-- Header: logo, title, subtitle, search, close
+	----------------------------------------------------------------
+	function W.header(window, config)
+		local root = window._root
+		local HEADER_H = C.HEADER_H
+		local SEARCH_W = 180
 
-		local _yd = _r.make("Frame", {
+		local header = U.make("Frame", {
 			Name = "Header",
-			Size = UDim2.new(1, 0, 0, _yb),
+			Size = UDim2.new(1, 0, 0, HEADER_H),
 			BackgroundTransparency = 1,
 			ZIndex = 5,
-		}, _ya)
-		_xY._header = _yd
+		}, root)
+		window._header = header
 
-		
-		local _ye = _r.button(_yd, { Name = "DragArea", Size = UDim2.fromScale(1, 1), ZIndex = 1 })
-		_ye.InputBegan:Connect(function(_yf)
-			if _r.isPress(_yf) and _xY._startDrag then _xY._startDrag(_yf) end
+		-- the top bar drags the window too (the buttons and the search box sit above this)
+		local dragArea = U.button(header, { Name = "DragArea", Size = UDim2.fromScale(1, 1), ZIndex = 1 })
+		dragArea.InputBegan:Connect(function(input)
+			if U.isPress(input) and window._startDrag then window._startDrag(input) end
 		end)
 
-		
-		local _yg = _r.make("CanvasGroup", {
+		-- the row of tab sections of the open tab (left of the search and close buttons)
+		local strip = U.make("CanvasGroup", {
 			Name = "TabSections",
 			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, _p.SIDEBAR_W + 14, 0.5, 0),
-			Size = UDim2.new(1, -(_p.SIDEBAR_W + 14 + 12 + 28 + 4 + 28 + 10), 0, 30),
+			Position = UDim2.new(0, C.SIDEBAR_W + 14, 0.5, 0),
+			Size = UDim2.new(1, -(C.SIDEBAR_W + 14 + 12 + 28 + 4 + 28 + 10), 0, 38),
 			BackgroundTransparency = 1,
 			ZIndex = 6,
-		}, _yd)
-		local _yh = _r.make("ScrollingFrame", {
+		}, header)
+		local sectionList = U.make("ScrollingFrame", {
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
@@ -4841,349 +4905,349 @@ local _AS = (function()
 			CanvasSize = UDim2.new(),
 			AutomaticCanvasSize = Enum.AutomaticSize.X,
 			ScrollingDirection = Enum.ScrollingDirection.X,
-		}, _yg)
-		_r.make("UIListLayout", {
+		}, strip)
+		U.make("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
 			Padding = UDim.new(0, 4),
 			SortOrder = Enum.SortOrder.LayoutOrder,
-		}, _yh)
-		_xY._sectionStrip, _xY._sectionList = _yg, _yh
+		}, sectionList)
+		window._sectionStrip, window._sectionList = strip, sectionList
 
-		
-		local _yi = 0
-		function _xY:_stripSearch(_yj)
-			_yi += 1
-			local _yk = _yi
-			if _yj then
-				_r.tween(_yg, 0.2, { GroupTransparency = 1 }, "fade")
+		-- the strip makes room while the search box is open
+		local stripToken = 0
+		function window:_stripSearch(open)
+			stripToken += 1
+			local mine = stripToken
+			if open then
+				U.tween(strip, 0.2, { GroupTransparency = 1 }, "fade")
 				task.delay(0.3, function()
-					if _yi == _yk then _yg.Visible = false end
+					if stripToken == mine then strip.Visible = false end
 				end)
 			else
-				_yg.Visible = true
-				_r.tween(_yg, 0.3, { GroupTransparency = 0 }, "fade")
+				strip.Visible = true
+				U.tween(strip, 0.3, { GroupTransparency = 0 }, "fade")
 			end
 		end
 
-		local _yl = 16
-		if _r.hasIcon(_xZ.icon) then
-			local _ym = _r.make("Frame", {
+		local titleX = 16
+		if U.hasIcon(config.icon) then
+			local logoBox = U.make("Frame", {
 				AnchorPoint = Vector2.new(0, 0.5),
 				Position = UDim2.new(0, 14, 0.5, 0),
 				Size = UDim2.fromOffset(32, 32),
-				BackgroundColor3 = _q.card,
+				BackgroundColor3 = T.card,
 				BorderSizePixel = 0,
 				ZIndex = 6,
-			}, _yd)
-			_r.corner(_ym, 9)
-			_r.rim(_ym, 0.84, 0.95, true)
-			_r.make("ImageLabel", {
+			}, header)
+			U.corner(logoBox, 9)
+			U.rim(logoBox, 0.84, 0.95, true)
+			U.make("ImageLabel", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromOffset(22, 22),
 				BackgroundTransparency = 1,
-				Image = _r.assetUrl(_xZ.icon),
+				Image = U.assetUrl(config.icon),
 				ScaleType = Enum.ScaleType.Fit,
 				ZIndex = 7,
-			}, _ym)
-			_yl = 14 + 32 + 9
+			}, logoBox)
+			titleX = 14 + 32 + 9
 		end
-		local _yn = _xZ.subtitle ~= nil and tostring(_xZ.subtitle) ~= ""
-		local _yo = _p.SIDEBAR_W - _yl - 6
-		_r.label(_yd, {
-			Position = UDim2.fromOffset(_yl, _yn and 7 or 0),
-			Size = UDim2.fromOffset(_yo, _yn and 18 or _yb),
-			Text = _xY.Name,
+		local hasSubtitle = config.subtitle ~= nil and tostring(config.subtitle) ~= ""
+		local textWidth = C.SIDEBAR_W - titleX - 6
+		U.label(header, {
+			Position = UDim2.fromOffset(titleX, hasSubtitle and 7 or 0),
+			Size = UDim2.fromOffset(textWidth, hasSubtitle and 18 or HEADER_H),
+			Text = window.Name,
 			TextSize = 14,
 			Font = Enum.Font.GothamBold,
 			ZIndex = 6,
 		})
-		if _yn then
-			_r.label(_yd, {
-				Position = UDim2.fromOffset(_yl, 25),
-				Size = UDim2.fromOffset(_yo, 14),
-				Text = tostring(_xZ.subtitle),
+		if hasSubtitle then
+			U.label(header, {
+				Position = UDim2.fromOffset(titleX, 25),
+				Size = UDim2.fromOffset(textWidth, 14),
+				Text = tostring(config.subtitle),
 				TextSize = 10,
-				TextColor3 = _q.sub,
+				TextColor3 = T.sub,
 				ZIndex = 6,
 			})
 		end
 
-		local function _yp(_yq, _yr)
-			local _ys = _r.button(_yd, {
-				Name = _yq,
+		local function iconButton(name, icon)
+			local button = U.button(header, {
+				Name = name,
 				AnchorPoint = Vector2.new(1, 0.5),
 				Size = UDim2.fromOffset(28, 28),
-				BackgroundColor3 = _q.white,
+				BackgroundColor3 = T.white,
 				ZIndex = 6,
 			})
-			_r.corner(_ys, 8)
-			local _yt = _r.make("ImageLabel", {
+			U.corner(button, 8)
+			local image = U.make("ImageLabel", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromOffset(18, 18),
 				BackgroundTransparency = 1,
-				Image = _r.assetUrl(_yr),
-				ImageColor3 = _q.sub,
+				Image = U.assetUrl(icon),
+				ImageColor3 = T.sub,
 				ScaleType = Enum.ScaleType.Fit,
 				ZIndex = 7,
-			}, _ys)
-			local _yu = _r.make("UIScale", { Scale = 1 }, _ys)
-			_ys.MouseEnter:Connect(function()
-				_r.tween(_ys, 0.15, { BackgroundTransparency = 0.9 }, "soft")
-				_r.tween(_yt, 0.15, { ImageColor3 = _q.text }, "soft")
+			}, button)
+			local scale = U.make("UIScale", { Scale = 1 }, button)
+			button.MouseEnter:Connect(function()
+				U.tween(button, 0.15, { BackgroundTransparency = 0.9 }, "soft")
+				U.tween(image, 0.15, { ImageColor3 = T.text }, "soft")
 			end)
-			_ys.MouseLeave:Connect(function()
-				_r.tween(_ys, 0.2, { BackgroundTransparency = 1 }, "soft")
-				_r.tween(_yt, 0.2, { ImageColor3 = _q.sub }, "soft")
+			button.MouseLeave:Connect(function()
+				U.tween(button, 0.2, { BackgroundTransparency = 1 }, "soft")
+				U.tween(image, 0.2, { ImageColor3 = T.sub }, "soft")
 			end)
-			_ys.InputBegan:Connect(function(_yv)
-				if _r.isPress(_yv) then _r.tween(_yu, 0.08, { Scale = 0.88 }, "press") end
+			button.InputBegan:Connect(function(input)
+				if U.isPress(input) then U.tween(scale, 0.08, { Scale = 0.88 }, "press") end
 			end)
-			_ys.InputEnded:Connect(function(_yw)
-				if _r.isPress(_yw) then _r.tween(_yu, 0.3, { Scale = 1 }, "settle") end
+			button.InputEnded:Connect(function(input)
+				if U.isPress(input) then U.tween(scale, 0.3, { Scale = 1 }, "settle") end
 			end)
-			return _ys, _yu
+			return button, scale
 		end
 
-		local _yx, _yy = _yp("Close", _i)
-		local _yz = _yp("Search", _k)
-		_yx.Position = UDim2.new(1, -12, 0.5, 0)
+		local closeButton, closeScale = iconButton("Close", ICON_CLOSE)
+		local searchButton = iconButton("Search", ICON_SEARCH)
+		closeButton.Position = UDim2.new(1, -12, 0.5, 0)
 
-		local _yA = false
-		local _yB = _r.make("Frame", {
+		local searchOpen = false
+		local searchBox = U.make("Frame", {
 			Name = "SearchBox",
 			AnchorPoint = Vector2.new(1, 0.5),
 			Size = UDim2.fromOffset(0, 28),
-			BackgroundColor3 = _q.chip,
+			BackgroundColor3 = T.chip,
 			BorderSizePixel = 0,
 			ClipsDescendants = true,
 			Active = true,
 			ZIndex = 6,
-		}, _yd)
-		_r.corner(_yB, 8)
-		local _yC = _r.make("TextBox", {
+		}, header)
+		U.corner(searchBox, 8)
+		local input = U.make("TextBox", {
 			Position = UDim2.fromOffset(10, 0),
 			Size = UDim2.new(1, -20, 1, 0),
 			BackgroundTransparency = 1,
 			ClearTextOnFocus = false,
 			Text = "",
 			PlaceholderText = "Search",
-			PlaceholderColor3 = _q.sub,
-			TextColor3 = _q.text,
+			PlaceholderColor3 = T.sub,
+			TextColor3 = T.text,
 			TextSize = 12,
 			Font = Enum.Font.GothamMedium,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = 7,
-		}, _yB)
+		}, searchBox)
 
-		
-		local function _yD() return _xY._mobile and (12 + 28 + 4) or 12 end
+		-- where the buttons sit: the close button is only there on mobile, search takes its place on PC
+		local function searchRight() return window._mobile and (12 + 28 + 4) or 12 end
 
-		function _xY:_layoutHeader(_yE)
-			local _yF = self._mobile
-			local _yG = _yD()
-			local _yH = {
-				Position = UDim2.new(1, -(_yG + 28 + 6), 0.5, 0),
-				Size = UDim2.fromOffset(_yA and _yc or 0, 28),
+		function window:_layoutHeader(animate)
+			local mobile = self._mobile
+			local searchX = searchRight()
+			local boxProps = {
+				Position = UDim2.new(1, -(searchX + 28 + 6), 0.5, 0),
+				Size = UDim2.fromOffset(searchOpen and SEARCH_W or 0, 28),
 			}
-			local _yI = { Position = UDim2.new(1, -_yG, 0.5, 0) }
-			if _yE then
-				_r.tween(_yz, 0.3, _yI, "morph")
-				_r.tween(_yB, 0.3, _yH, "morph")
+			local buttonProps = { Position = UDim2.new(1, -searchX, 0.5, 0) }
+			if animate then
+				U.tween(searchButton, 0.3, buttonProps, "morph")
+				U.tween(searchBox, 0.3, boxProps, "morph")
 			else
-				for _yJ, _yK in pairs(_yI) do _yz[_yJ] = _yK end
-				for _yL, _yM in pairs(_yH) do _yB[_yL] = _yM end
+				for key, value in pairs(buttonProps) do searchButton[key] = value end
+				for key, value in pairs(boxProps) do searchBox[key] = value end
 			end
-			if _yF then
-				_yx.Visible = true
-				if _yE then
-					_yy.Scale = 0.4
-					_r.tween(_yy, 0.4, { Scale = 1 }, "settle")
+			if mobile then
+				closeButton.Visible = true
+				if animate then
+					closeScale.Scale = 0.4
+					U.tween(closeScale, 0.4, { Scale = 1 }, "settle")
 				else
-					_yy.Scale = 1
+					closeScale.Scale = 1
 				end
-			elseif _yE then
-				_r.tween(_yy, 0.2, { Scale = 0 }, "exit")
+			elseif animate then
+				U.tween(closeScale, 0.2, { Scale = 0 }, "exit")
 				task.delay(0.28, function()
-					if not _xY._mobile then _yx.Visible = false end
+					if not window._mobile then closeButton.Visible = false end
 				end)
 			else
-				_yx.Visible = false
+				closeButton.Visible = false
 			end
 		end
 
-		function _xY:_closeSearch()
-			if not _yA then return end
-			_yA = false
+		function window:_closeSearch()
+			if not searchOpen then return end
+			searchOpen = false
 			self._searching = false
 			self:_stripSearch(false)
-			_yC.Text = ""
-			_yC:ReleaseFocus()
-			_r.tween(_yB, 0.25, { Size = UDim2.fromOffset(0, 28) }, "morph")
+			input.Text = ""
+			input:ReleaseFocus()
+			U.tween(searchBox, 0.25, { Size = UDim2.fromOffset(0, 28) }, "morph")
 			if self._searchPage then self._searchPage.Visible = false end
 			if self._shownPage then self._shownPage.Visible = true end
 		end
 
-		_yz.Activated:Connect(function()
-			if _yA then
-				_xY:_closeSearch()
+		searchButton.Activated:Connect(function()
+			if searchOpen then
+				window:_closeSearch()
 				return
 			end
-			_yA = true
-			_xY:_stripSearch(true)
-			_r.tween(_yB, 0.3, { Size = UDim2.fromOffset(_yc, 28) }, "morph")
-			task.delay(0.1, function() _yC:CaptureFocus() end)
+			searchOpen = true
+			window:_stripSearch(true)
+			U.tween(searchBox, 0.3, { Size = UDim2.fromOffset(SEARCH_W, 28) }, "morph")
+			task.delay(0.1, function() input:CaptureFocus() end)
 		end)
-		_yC:GetPropertyChangedSignal("Text"):Connect(function()
-			if _yA then _xY:_runSearch(_yC.Text) end
+		input:GetPropertyChangedSignal("Text"):Connect(function()
+			if searchOpen then window:_runSearch(input.Text) end
 		end)
 
-		
-		_yx.Activated:Connect(function()
-			_xY:_setOpen(false)
+		-- the close button (mobile): collapses the window into the pill
+		closeButton.Activated:Connect(function()
+			window:_setOpen(false)
 		end)
 	end
 
-	
-	
-	
-	function _x.search(_yN)
-		local _yO = _r.make("ScrollingFrame", {
+	----------------------------------------------------------------
+	-- Search: finds components on every tab; tapping one takes you there
+	----------------------------------------------------------------
+	function W.search(window)
+		local page = U.make("ScrollingFrame", {
 			Name = "SearchResults",
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ScrollBarThickness = 3,
-			ScrollBarImageColor3 = _q.line,
+			ScrollBarImageColor3 = T.line,
 			CanvasSize = UDim2.new(),
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			Visible = false,
-		}, _yN._content)
-		_r.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, _yO)
-		_r.make("UIPadding", {
-			PaddingLeft = UDim.new(0, _p.PAGE_PAD), PaddingRight = UDim.new(0, _p.PAGE_PAD + 3),
+		}, window._content)
+		U.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, page)
+		U.make("UIPadding", {
+			PaddingLeft = UDim.new(0, C.PAGE_PAD), PaddingRight = UDim.new(0, C.PAGE_PAD + 3),
 			PaddingTop = UDim.new(0, 6),
-		}, _yO)
-		_yN._searchPage = _yO
+		}, page)
+		window._searchPage = page
 
-		local _yP = _r.make("Frame", {
+		local card = U.make("Frame", {
 			LayoutOrder = 1,
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundColor3 = _q.card,
-			BackgroundTransparency = _q.alpha,
+			BackgroundColor3 = T.card,
+			BackgroundTransparency = T.alpha,
 			BorderSizePixel = 0,
-		}, _yO)
-		_r.corner(_yP, 8)
-		_r.rim(_yP, 0.9, 0.96, true)
-		_r.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, _yP)
-		_r.make("Frame", {
+		}, page)
+		U.corner(card, 8)
+		U.rim(card, 0.9, 0.96, true)
+		U.make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, card)
+		U.make("Frame", {
 			Name = "EndSpace",
 			LayoutOrder = 2,
 			Size = UDim2.new(1, 0, 0, 44),
 			BackgroundTransparency = 1,
-		}, _yO)
+		}, page)
 
-		function _yN:_runSearch(_yQ)
-			_yQ = (_yQ or ""):lower():match("^%s*(.-)%s*$")
-			for _yR, _yS in ipairs(_yP:GetChildren()) do
-				if _yS:IsA("GuiObject") then _yS:Destroy() end
+		function window:_runSearch(text)
+			text = (text or ""):lower():match("^%s*(.-)%s*$")
+			for _, child in ipairs(card:GetChildren()) do
+				if child:IsA("GuiObject") then child:Destroy() end
 			end
-			if _yQ == "" then
+			if text == "" then
 				self._searching = false
-				_yO.Visible = false
+				page.Visible = false
 				if self._shownPage then self._shownPage.Visible = true end
 				return
 			end
 			self._searching = true
 			if self._shownPage then self._shownPage.Visible = false end
-			_yO.Visible = true
+			page.Visible = true
 
-			local _yT = 0
-			for _yU, _yV in ipairs(self._search) do
-				if not _yV.el._hidden and _yV.el.name:lower():find(_yQ, 1, true) then
-					_yT += 1
-					local _yW = _r.button(_yP, { LayoutOrder = _yT, Size = UDim2.new(1, 0, 0, 34), ZIndex = 1 })
-					_r.label(_yW, {
+			local count = 0
+			for _, entry in ipairs(self._search) do
+				if not entry.el._hidden and entry.el.name:lower():find(text, 1, true) then
+					count += 1
+					local result = U.button(card, { LayoutOrder = count, Size = UDim2.new(1, 0, 0, 34), ZIndex = 1 })
+					U.label(result, {
 						Position = UDim2.fromOffset(12, 0),
 						Size = UDim2.new(0.55, -12, 1, 0),
-						Text = _yV.el.name,
+						Text = entry.el.name,
 					})
-					local _yX = _yV.tab._display or _yV.tab._title
-					if _yV.section ~= "" then _yX = _yX .. "  >  " .. _yV.section end
-					_r.label(_yW, {
+					local where = entry.tab._display or entry.tab._title
+					if entry.section ~= "" then where = where .. "  >  " .. entry.section end
+					U.label(result, {
 						AnchorPoint = Vector2.new(1, 0),
 						Position = UDim2.new(1, -12, 0, 0),
 						Size = UDim2.new(0.45, -12, 1, 0),
-						Text = _yX,
+						Text = where,
 						TextSize = 11,
-						TextColor3 = _q.sub,
+						TextColor3 = T.sub,
 						TextXAlignment = Enum.TextXAlignment.Right,
 					})
-					_r.make("Frame", {
+					U.make("Frame", {
 						AnchorPoint = Vector2.new(0, 1),
 						Position = UDim2.new(0, 10, 1, 0),
 						Size = UDim2.new(1, -20, 0, 1),
-						BackgroundColor3 = _q.line,
+						BackgroundColor3 = T.line,
 						BorderSizePixel = 0,
-					}, _yW)
-					_yW.MouseEnter:Connect(function()
-						_r.tween(_yW, 0.15, { BackgroundTransparency = 0.94, BackgroundColor3 = _q.white }, "soft")
+					}, result)
+					result.MouseEnter:Connect(function()
+						U.tween(result, 0.15, { BackgroundTransparency = 0.94, BackgroundColor3 = T.white }, "soft")
 					end)
-					_yW.MouseLeave:Connect(function()
-						_r.tween(_yW, 0.2, { BackgroundTransparency = 1 }, "soft")
+					result.MouseLeave:Connect(function()
+						U.tween(result, 0.2, { BackgroundTransparency = 1 }, "soft")
 					end)
-					_yW.Activated:Connect(function()
-						self:_goTo(_yV)
+					result.Activated:Connect(function()
+						self:_goTo(entry)
 					end)
 				end
 			end
-			if _yT == 0 then
-				_r.label(_yP, {
+			if count == 0 then
+				U.label(card, {
 					Size = UDim2.new(1, 0, 0, 44),
 					Text = "No results",
-					TextColor3 = _q.sub,
+					TextColor3 = T.sub,
 					TextXAlignment = Enum.TextXAlignment.Center,
 				})
 			end
 		end
 
-		
-		function _yN:_goTo(_yY)
+		-- opens the tab, scrolls to the component and flashes it
+		function window:_goTo(entry)
 			self:_closeSearch()
-			self:_select(_yY.tab)
+			self:_select(entry.tab)
 			task.delay(0.5, function()
-				local _yZ, _za = _yY.tab._page, _yY.el._frame
-				if not (_yZ.Parent and _za.Parent) then return end
-				local _zb = _za.AbsolutePosition.Y - _yZ.AbsolutePosition.Y + _yZ.CanvasPosition.Y - 24
-				_yZ.CanvasPosition = Vector2.new(0, math.max(0, _zb))
-				local _zc = _r.make("Frame", {
+				local tabPage, frame = entry.tab._page, entry.el._frame
+				if not (tabPage.Parent and frame.Parent) then return end
+				local target = frame.AbsolutePosition.Y - tabPage.AbsolutePosition.Y + tabPage.CanvasPosition.Y - 24
+				tabPage.CanvasPosition = Vector2.new(0, math.max(0, target))
+				local flash = U.make("Frame", {
 					Size = UDim2.fromScale(1, 1),
-					BackgroundColor3 = _q.green,
+					BackgroundColor3 = T.green,
 					BackgroundTransparency = 0.7,
 					BorderSizePixel = 0,
 					ZIndex = 9,
-				}, _za)
-				_r.corner(_zc, 8)
-				_r.tween(_zc, 0.9, { BackgroundTransparency = 1 }, "fade")
-				task.delay(1.25, function() _zc:Destroy() end)
+				}, frame)
+				U.corner(flash, 8)
+				U.tween(flash, 0.9, { BackgroundTransparency = 1 }, "fade")
+				task.delay(1.25, function() flash:Destroy() end)
 			end)
 		end
 	end
 
-	
-	
-	
-	function _x.sidebar(_zd)
-		local _ze = _zd._sidebar
-		local _zf = _p.PROFILE_H
+	----------------------------------------------------------------
+	-- Sidebar: tab list + the profile card
+	----------------------------------------------------------------
+	function W.sidebar(window)
+		local sidebar = window._sidebar
+		local PROFILE_H = C.PROFILE_H
 
-		local _zg = _r.make("ScrollingFrame", {
+		local list = U.make("ScrollingFrame", {
 			Name = "Tabs",
-			Size = UDim2.new(1, 0, 1, -_zf),
+			Size = UDim2.new(1, 0, 1, -PROFILE_H),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ScrollBarThickness = 0,
@@ -5191,454 +5255,454 @@ local _AS = (function()
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ZIndex = 2,
-		}, _ze)
-		_r.make("UIListLayout", {
+		}, sidebar)
+		U.make("UIListLayout", {
 			Padding = UDim.new(0, 3),
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			HorizontalAlignment = Enum.HorizontalAlignment.Right, 
-		}, _zg)
-		_r.make("UIPadding", {
+			HorizontalAlignment = Enum.HorizontalAlignment.Right, -- (mini tabs are narrower, so they sit indented)
+		}, list)
+		U.make("UIPadding", {
 			PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4),
-		}, _zg)
-		_zd._tabList = _zg
+		}, list)
+		window._tabList = list
 
-		
-		local _zh = _r.make("Frame", {
+		-- profile: headshot, display name, username (no arrow), in a small card
+		local profile = U.make("Frame", {
 			Name = "Profile",
 			AnchorPoint = Vector2.new(0, 1),
 			Position = UDim2.new(0, 0, 1, 0),
-			Size = UDim2.new(1, 0, 0, _zf),
+			Size = UDim2.new(1, 0, 0, PROFILE_H),
 			BackgroundTransparency = 1,
 			ZIndex = 2,
-		}, _ze)
-		local _zi = _r.make("Frame", {
+		}, sidebar)
+		local card = U.make("Frame", {
 			Position = UDim2.fromOffset(8, 4),
 			Size = UDim2.new(1, -16, 1, -12),
-			BackgroundColor3 = _q.card,
-			BackgroundTransparency = _q.alpha,
+			BackgroundColor3 = T.card,
+			BackgroundTransparency = T.alpha,
 			BorderSizePixel = 0,
-		}, _zh)
-		_r.corner(_zi, 10)
-		_r.rim(_zi, 0.88, 0.96, true)
+		}, profile)
+		U.corner(card, 10)
+		U.rim(card, 0.88, 0.96, true)
 
-		local _zj = _a.LocalPlayer
-		local _zk = _r.make("ImageLabel", {
+		local player = Players.LocalPlayer
+		local avatar = U.make("ImageLabel", {
 			AnchorPoint = Vector2.new(0, 0.5),
 			Position = UDim2.new(0, 8, 0.5, 0),
 			Size = UDim2.fromOffset(30, 30),
-			BackgroundColor3 = _q.chip,
-			Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", _zj.UserId),
+			BackgroundColor3 = T.chip,
+			Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150", player.UserId),
 			ScaleType = Enum.ScaleType.Crop,
-		}, _zi)
-		_r.corner(_zk, UDim.new(1, 0))
-		_r.stroke(_zk, _q.white, 0.85)
-		_r.label(_zi, {
+		}, card)
+		U.corner(avatar, UDim.new(1, 0))
+		U.stroke(avatar, T.white, 0.85)
+		U.label(card, {
 			Position = UDim2.new(0, 46, 0.5, -14),
 			Size = UDim2.new(1, -54, 0, 15),
-			Text = _zj.DisplayName,
+			Text = player.DisplayName,
 			TextSize = 13,
 			Font = Enum.Font.GothamBold,
 		})
-		_r.label(_zi, {
+		U.label(card, {
 			Position = UDim2.new(0, 46, 0.5, 1),
 			Size = UDim2.new(1, -54, 0, 13),
-			Text = _zj.Name,
+			Text = player.Name,
 			TextSize = 10,
-			TextColor3 = _q.sub,
+			TextColor3 = T.sub,
 		})
 	end
 
-	
-	
-	
-	function _x.buildSettings(_zl, _zm)
-		local _zn = _zl._settings
+	----------------------------------------------------------------
+	-- The Settings tab (always there, always last)
+	----------------------------------------------------------------
+	function W.buildSettings(window, tab)
+		local settings = window._settings
 
-		_zm:CreateLeftRow()
-		_zm:CreateSection({ name = "Configuration Saving" })
-		local _zo, _zp, _zq, _zr = {}, {}, {}, {}
-		_zm:CreateInput({ name = "Name:", placeholder = "Configuration name", internal = true, _out = _zo })
-		_zm:CreateDropdown({
+		tab:CreateLeftRow()
+		tab:CreateSection({ name = "Configuration Saving" })
+		local nameOut, listOut, loadOut, saveOut = {}, {}, {}, {}
+		tab:CreateInput({ name = "Name:", placeholder = "Configuration name", internal = true, _out = nameOut })
+		tab:CreateDropdown({
 			name = "Configurations:",
-			options = _zl:ListConfigs(),
+			options = window:ListConfigs(),
 			internal = true,
-			_out = _zp,
+			_out = listOut,
 		})
 
-		local function _zs(_zt)
-			local _zu = _zl:ListConfigs()
-			_zp.el:_setOptions(_zu)
-			if _zt then _zp.el:_set(_zt, true) end
-			if _zq.el then _zq.el:_setOptions(_zu) end
-			if _zr.el then _zr.el:_setOptions(_zu) end
+		local function refreshList(select)
+			local names = window:ListConfigs()
+			listOut.el:_setOptions(names)
+			if select then listOut.el:_set(select, true) end
+			if loadOut.el then loadOut.el:_setOptions(names) end
+			if saveOut.el then saveOut.el:_setOptions(names) end
 		end
 
-		_zm:CreateButton({
+		tab:CreateButton({
 			name = "Save",
 			internal = true,
 			callback = function()
-				local _zv = _zo.el:_currentText():match("^%s*(.-)%s*$")
-				if _zv == "" then
-					_h:Toast({ title = "Type a name first", subtitle = "Use the Name: box" })
+				local name = nameOut.el:_currentText():match("^%s*(.-)%s*$")
+				if name == "" then
+					Library:Toast({ title = "Type a name first", subtitle = "Use the Name: box" })
 					return
 				end
-				_zl:Save(_zv)
-				_zs(_u.display(_u.slug(_zv)))
-				_h:Toast({ title = "Saved", subtitle = _zv })
+				window:Save(name)
+				refreshList(S.display(S.slug(name)))
+				Library:Toast({ title = "Saved", subtitle = name })
 			end,
 		})
-		_zm:CreateButton({
+		tab:CreateButton({
 			name = "Load",
 			internal = true,
 			callback = function()
-				local _zw = _zp.el.selected[1]
-				if not _zw then
-					_h:Toast({ title = "Pick a configuration first" })
+				local name = listOut.el.selected[1]
+				if not name then
+					Library:Toast({ title = "Pick a configuration first" })
 					return
 				end
-				if _zl:Load(_zw) then
-					_h:Toast({ title = "Loaded", subtitle = _zw })
+				if window:Load(name) then
+					Library:Toast({ title = "Loaded", subtitle = name })
 				end
 			end,
 		})
-		_zm:CreateButton({
+		tab:CreateButton({
 			name = "Delete",
 			internal = true,
 			callback = function()
-				local _zx = _zp.el.selected[1]
-				if not _zx then
-					_h:Toast({ title = "Pick a configuration first" })
+				local name = listOut.el.selected[1]
+				if not name then
+					Library:Toast({ title = "Pick a configuration first" })
 					return
 				end
-				_zl:DeleteConfig(_zx)
-				_zp.el:_set(nil, true)
-				
-				if _zn.autoLoadConfigName == _zx then _zn.autoLoadConfigName = "" end
-				if _zn.autoSaveName == _zx then _zn.autoSaveName = "" end
-				_zl:_saveSettings()
-				_zs()
-				_h:Toast({ title = "Deleted", subtitle = _zx })
+				window:DeleteConfig(name)
+				listOut.el:_set(nil, true)
+				-- a deleted configuration can't stay picked for Auto Load / Auto Save
+				if settings.autoLoadConfigName == name then settings.autoLoadConfigName = "" end
+				if settings.autoSaveName == name then settings.autoSaveName = "" end
+				window:_saveSettings()
+				refreshList()
+				Library:Toast({ title = "Deleted", subtitle = name })
 			end,
 		})
-		_zm:CreateToggle({
+		tab:CreateToggle({
 			name = "Auto Load Last Settings",
-			value = _zn.autoLoad,
+			value = settings.autoLoad,
 			default = false,
 			internal = true,
 			setting = true,
-			callback = function(_zy)
-				_zn.autoLoad = _zy
-				_zl:_saveSettings()
-				if _zy then _zl:_changed() end
+			callback = function(on)
+				settings.autoLoad = on
+				window:_saveSettings()
+				if on then window:_changed() end
 			end,
 		})
-		_zm:CreateToggle({
+		tab:CreateToggle({
 			name = "Auto Load Config",
-			value = _zn.autoLoadConfig,
+			value = settings.autoLoadConfig,
 			default = false,
 			internal = true,
 			setting = true,
-			callback = function(_zz)
-				_zn.autoLoadConfig = _zz
-				_zl:_saveSettings()
+			callback = function(on)
+				settings.autoLoadConfig = on
+				window:_saveSettings()
 			end,
 		})
-		_zm:CreateDropdown({
+		tab:CreateDropdown({
 			name = "Config to Load:",
-			options = _zl:ListConfigs(),
-			value = _zn.autoLoadConfigName ~= "" and _zn.autoLoadConfigName or nil,
+			options = window:ListConfigs(),
+			value = settings.autoLoadConfigName ~= "" and settings.autoLoadConfigName or nil,
 			default = {},
 			internal = true,
 			setting = true,
-			_out = _zq,
-			callback = function(_zA)
-				_zn.autoLoadConfigName = _zA or ""
-				_zl:_saveSettings()
+			_out = loadOut,
+			callback = function(selected)
+				settings.autoLoadConfigName = selected or ""
+				window:_saveSettings()
 			end,
 		})
-		_zm:CreateToggle({
+		tab:CreateToggle({
 			name = "Auto Save",
-			value = _zn.autoSave,
+			value = settings.autoSave,
 			default = false,
 			internal = true,
 			setting = true,
-			callback = function(_zB)
-				_zn.autoSave = _zB
-				_zl:_saveSettings()
+			callback = function(on)
+				settings.autoSave = on
+				window:_saveSettings()
 			end,
 		})
-		_zm:CreateDropdown({
+		tab:CreateDropdown({
 			name = "Config to Save To:",
-			options = _zl:ListConfigs(),
-			value = _zn.autoSaveName ~= "" and _zn.autoSaveName or nil,
+			options = window:ListConfigs(),
+			value = settings.autoSaveName ~= "" and settings.autoSaveName or nil,
 			default = {},
 			internal = true,
 			setting = true,
-			_out = _zr,
-			callback = function(_zC)
-				_zn.autoSaveName = _zC or ""
-				_zl:_saveSettings()
+			_out = saveOut,
+			callback = function(selected)
+				settings.autoSaveName = selected or ""
+				window:_saveSettings()
 			end,
 		})
 
-		_zm:CreateSection({ name = "Danger Zone" })
-		_zm:CreateButton({
+		tab:CreateSection({ name = "Danger Zone" })
+		tab:CreateButton({
 			name = "Unload",
 			internal = true,
 			callback = function()
-				_zl:Unload()
+				window:Unload()
 			end,
 		})
-		_zm:CreateButton({
+		tab:CreateButton({
 			name = "Reset All Settings",
 			internal = true,
 			callback = function()
-				_zl:_resetAll()
-				_h:Toast({ title = "Settings reset", subtitle = "Everything is back to default" })
+				window:_resetAll()
+				Library:Toast({ title = "Settings reset", subtitle = "Everything is back to default" })
 			end,
 		})
 
-		_zm:CreateRightRow()
-		_zm:CreateSection({ name = "Menu" })
-		_zm:CreateToggle({
+		tab:CreateRightRow()
+		tab:CreateSection({ name = "Menu" })
+		tab:CreateToggle({
 			name = "Off Screen Protection",
-			value = _zn.protect,
+			value = settings.protect,
 			default = true,
 			internal = true,
 			setting = true,
-			callback = function(_zD)
-				_zn.protect = _zD
-				_zl:_saveSettings()
+			callback = function(on)
+				settings.protect = on
+				window:_saveSettings()
 			end,
 		})
-		_zm:CreateToggle({
+		tab:CreateToggle({
 			name = "Hide Mobile Pill",
-			value = _zn.hidePill,
+			value = settings.hidePill,
 			default = false,
 			internal = true,
 			setting = true,
-			callback = function(_zE)
-				_zn.hidePill = _zE
-				_zl:_saveSettings()
-				_zl:_pillRefresh(true)
+			callback = function(on)
+				settings.hidePill = on
+				window:_saveSettings()
+				window:_pillRefresh(true)
 			end,
 		})
-		_zm:CreateToggle({
+		tab:CreateToggle({
 			name = "Show Keybinds",
-			value = _zn.showKeybinds,
+			value = settings.showKeybinds,
 			default = false,
 			internal = true,
 			setting = true,
-			callback = function(_zF)
-				_zn.showKeybinds = _zF
-				_zl:_saveSettings()
-				_zl:_setKeybindList(_zF)
+			callback = function(on)
+				settings.showKeybinds = on
+				window:_saveSettings()
+				window:_setKeybindList(on)
 			end,
 		})
-		_zm:CreateToggle({
+		tab:CreateToggle({
 			name = "Notifications",
-			value = _zn.notifications,
+			value = settings.notifications,
 			default = true,
 			internal = true,
 			setting = true,
-			callback = function(_zG)
-				_zn.notifications = _zG
-				_v.enabled = _zG
-				_zl:_saveSettings()
+			callback = function(on)
+				settings.notifications = on
+				N.enabled = on
+				window:_saveSettings()
 			end,
 		})
-		local _zH = nil
-		local _zI, _zJ = pcall(function() return Enum.KeyCode[_zn.reopen] end)
-		if _zI then _zH = _zJ end
-		_zm:CreateKeybind({
+		local reopenKey = nil
+		local okKey, foundKey = pcall(function() return Enum.KeyCode[settings.reopen] end)
+		if okKey then reopenKey = foundKey end
+		tab:CreateKeybind({
 			name = "Reopen Keybind",
-			value = _zH or Enum.KeyCode.RightShift,
+			value = reopenKey or Enum.KeyCode.RightShift,
 			default = "RightShift",
 			internal = true,
 			setting = true,
 			callback = function()
-				_zl:_toggleOpen()
+				window:_toggleOpen()
 			end,
-			onChanged = function(_zK)
-				_zn.reopen = _zK and _zK.Name or ""
-				_zl:_saveSettings()
+			onChanged = function(key)
+				settings.reopen = key and key.Name or ""
+				window:_saveSettings()
 			end,
 		})
 	end
 
-	
-	
-	
-	
-	function _x.keybinds(_zL)
-		local _zM = _r.gui()
-		local _zN, _zO, _zP, _zQ = 172, 32, 26, 10
-		local _zR = { rows = {}, visible = false, size = Vector2.new(_zN, _zO + _zP + _zQ), token = 0 }
-		_zL._kb = _zR
+	----------------------------------------------------------------
+	-- Show Keybinds: a small list of the keys set from the 3 dots (Settings > Menu). It sits at the right of the
+	-- screen, you drag it from anywhere, and it keeps its place while the game runs (not between sessions).
+	----------------------------------------------------------------
+	function W.keybinds(window)
+		local gui = U.gui()
+		local MIN_W, HEAD_H, ROW, PAD = 172, 32, 26, 10
+		local kb = { rows = {}, visible = false, size = Vector2.new(MIN_W, HEAD_H + ROW + PAD), token = 0 }
+		window._kb = kb
 
-		local _zS = _r.make("CanvasGroup", {
+		local panel = U.make("CanvasGroup", {
 			Name = "Keybinds",
-			Size = UDim2.fromOffset(_zR.size.X, _zR.size.Y),
-			BackgroundColor3 = _q.base,
-			BackgroundTransparency = _q.alpha,
+			Size = UDim2.fromOffset(kb.size.X, kb.size.Y),
+			BackgroundColor3 = T.base,
+			BackgroundTransparency = T.alpha,
 			GroupTransparency = 1,
 			Visible = false,
-		}, _zM)
-		_r.corner(_zS, 10)
-		local _zT = _r.rim(_zS, 0.78, 0.94)
-		_zT.Transparency = 1
-		local _zU = _r.make("UIScale", { Scale = 0.94 }, _zS)
-		_r.label(_zS, {
+		}, gui)
+		U.corner(panel, 10)
+		local rim = U.rim(panel, 0.78, 0.94)
+		rim.Transparency = 1
+		local scale = U.make("UIScale", { Scale = 0.94 }, panel)
+		U.label(panel, {
 			Position = UDim2.fromOffset(0, 2),
-			Size = UDim2.new(1, 0, 0, _zO - 2),
+			Size = UDim2.new(1, 0, 0, HEAD_H - 2),
 			Text = "Keybinds",
 			TextSize = 13,
 			TextColor3 = Color3.fromRGB(190, 190, 190),
 			TextXAlignment = Enum.TextXAlignment.Center,
 		})
-		local _zV = _r.make("Frame", {
+		local body = U.make("Frame", {
 			Name = "Body",
-			Position = UDim2.fromOffset(0, _zO),
-			Size = UDim2.new(1, 0, 1, -_zO),
+			Position = UDim2.fromOffset(0, HEAD_H),
+			Size = UDim2.new(1, 0, 1, -HEAD_H),
 			BackgroundTransparency = 1,
-		}, _zS)
-		local _zW = _r.button(_zS, { Name = "Drag", Size = UDim2.fromScale(1, 1), ZIndex = 20 })
-		_zR.panel = _zS
+		}, panel)
+		local hit = U.button(panel, { Name = "Drag", Size = UDim2.fromScale(1, 1), ZIndex = 20 })
+		kb.panel = panel
 
-		local function _zX(_zY, _zZ)
-			local _Aa = _r.viewport()
+		local function clamp(pos, size)
+			local v = U.viewport()
 			return Vector2.new(
-				math.clamp(_zY.X, 6, math.max(6, _Aa.X - _zZ.X - 6)),
-				math.clamp(_zY.Y, 6, math.max(6, _Aa.Y - _zZ.Y - 6))
+				math.clamp(pos.X, 6, math.max(6, v.X - size.X - 6)),
+				math.clamp(pos.Y, 6, math.max(6, v.Y - size.Y - 6))
 			)
 		end
 
-		
-		local function _Ab(_Ac)
-			if not _zL._kbPos then
-				local _Ad = _r.viewport()
-				_zL._kbPos = Vector2.new(_Ad.X - _zR.size.X - 14, _Ad.Y * 0.5 - _zR.size.Y / 2)
+		-- first time: the right side of the screen. After that: wherever you left it (kept in memory only).
+		local function place(animate)
+			if not window._kbPos then
+				local v = U.viewport()
+				window._kbPos = Vector2.new(v.X - kb.size.X - 14, v.Y * 0.5 - kb.size.Y / 2)
 			end
-			_zL._kbPos = _zX(_zL._kbPos, _zR.size)
-			local _Ae = UDim2.fromOffset(math.floor(_zL._kbPos.X), math.floor(_zL._kbPos.Y))
-			if _Ac then _r.tween(_zS, 0.35, { Position = _Ae }, "morph") else _zS.Position = _Ae end
+			window._kbPos = clamp(window._kbPos, kb.size)
+			local target = UDim2.fromOffset(math.floor(window._kbPos.X), math.floor(window._kbPos.Y))
+			if animate then U.tween(panel, 0.35, { Position = target }, "morph") else panel.Position = target end
 		end
 
-		_zW.InputBegan:Connect(function(_Af)
-			if not _r.isPress(_Af) or not _zL._kbPos then return end
-			local _Ag, _Ah = _r.p2(_Af), _zL._kbPos
-			_s.begin(_Af, function(_Ai)
-				_zL._kbPos = _zX(_Ah + (_r.p2(_Ai) - _Ag), _zR.size)
-				_zS.Position = UDim2.fromOffset(math.floor(_zL._kbPos.X), math.floor(_zL._kbPos.Y))
+		hit.InputBegan:Connect(function(input)
+			if not U.isPress(input) or not window._kbPos then return end
+			local start, origin = U.p2(input), window._kbPos
+			D.begin(input, function(moved)
+				window._kbPos = clamp(origin + (U.p2(moved) - start), kb.size)
+				panel.Position = UDim2.fromOffset(math.floor(window._kbPos.X), math.floor(window._kbPos.Y))
 			end)
 		end)
 
-		local function _Aj(_Ak)
-			for _Al, _Am in ipairs(_zR.rows) do _Am:Destroy() end
-			_zR.rows = {}
+		local function build(animate)
+			for _, row in ipairs(kb.rows) do row:Destroy() end
+			kb.rows = {}
 
-			local _An = {}
-			for _Ao, _Ap in ipairs(_zL._allList) do
-				if _Ap.haveKeybinds and _Ap._key then
-					_An[#_An + 1] = { name = _Ap.name, key = _t.label(_Ap._key) }
+			local entries = {}
+			for _, el in ipairs(window._allList) do
+				if el.haveKeybinds and el._key then
+					entries[#entries + 1] = { name = el.name, key = K.label(el._key) }
 				end
 			end
 
-			local _Aq, _Ar = _zN, _zO + _zP + _zQ
-			if #_An == 0 then
-				_zR.rows[1] = _r.label(_zV, {
-					Size = UDim2.new(1, 0, 0, _zP),
+			local width, height = MIN_W, HEAD_H + ROW + PAD
+			if #entries == 0 then
+				kb.rows[1] = U.label(body, {
+					Size = UDim2.new(1, 0, 0, ROW),
 					Text = "No Keybinds Set",
-					TextColor3 = _q.sub,
+					TextColor3 = T.sub,
 					TextXAlignment = Enum.TextXAlignment.Center,
 				})
 			else
-				local _As, _At, _Au = 0, 22, {}
-				for _Av, _Aw in ipairs(_An) do
-					_As = math.max(_As, _g:GetTextSize(_Aw.name, 12, Enum.Font.GothamMedium, Vector2.new(400, 20)).X)
-					_Au[_Av] = math.max(22, _g:GetTextSize(_Aw.key, 11, Enum.Font.GothamMedium, Vector2.new(200, 20)).X + 14)
-					_At = math.max(_At, _Au[_Av])
+				local nameW, chipW, chips = 0, 22, {}
+				for index, entry in ipairs(entries) do
+					nameW = math.max(nameW, TextService:GetTextSize(entry.name, 12, Enum.Font.GothamMedium, Vector2.new(400, 20)).X)
+					chips[index] = math.max(22, TextService:GetTextSize(entry.key, 11, Enum.Font.GothamMedium, Vector2.new(200, 20)).X + 14)
+					chipW = math.max(chipW, chips[index])
 				end
-				_Aq = math.clamp(_As + _At + 14 + 12 + 18, _zN, 340)
-				_Ar = _zO + #_An * _zP + _zQ
-				for _Ax, _Ay in ipairs(_An) do
-					local _Az = _r.make("Frame", {
-						Position = UDim2.fromOffset(0, (_Ax - 1) * _zP),
-						Size = UDim2.new(1, 0, 0, _zP),
+				width = math.clamp(nameW + chipW + 14 + 12 + 18, MIN_W, 340)
+				height = HEAD_H + #entries * ROW + PAD
+				for index, entry in ipairs(entries) do
+					local row = U.make("Frame", {
+						Position = UDim2.fromOffset(0, (index - 1) * ROW),
+						Size = UDim2.new(1, 0, 0, ROW),
 						BackgroundTransparency = 1,
-					}, _zV)
-					_r.label(_Az, {
+					}, body)
+					U.label(row, {
 						Position = UDim2.fromOffset(14, 0),
-						Size = UDim2.new(1, -(14 + _Au[_Ax] + 24), 1, 0),
-						Text = _Ay.name,
+						Size = UDim2.new(1, -(14 + chips[index] + 24), 1, 0),
+						Text = entry.name,
 						TextColor3 = Color3.fromRGB(196, 196, 196),
 					})
-					local _AA = _r.make("Frame", {
+					local chip = U.make("Frame", {
 						AnchorPoint = Vector2.new(1, 0.5),
 						Position = UDim2.new(1, -12, 0.5, 0),
-						Size = UDim2.fromOffset(_Au[_Ax], 20),
-						BackgroundColor3 = _q.chip,
+						Size = UDim2.fromOffset(chips[index], 20),
+						BackgroundColor3 = T.chip,
 						BorderSizePixel = 0,
-					}, _Az)
-					_r.corner(_AA, 5)
-					_r.stroke(_AA, _q.white, 0.9)
-					_r.label(_AA, {
+					}, row)
+					U.corner(chip, 5)
+					U.stroke(chip, T.white, 0.9)
+					U.label(chip, {
 						Size = UDim2.fromScale(1, 1),
-						Text = _Ay.key,
+						Text = entry.key,
 						TextSize = 11,
 						TextXAlignment = Enum.TextXAlignment.Center,
 						TextTruncate = Enum.TextTruncate.None,
 					})
-					_zR.rows[#_zR.rows + 1] = _Az
+					kb.rows[#kb.rows + 1] = row
 				end
 			end
 
-			_zR.size = Vector2.new(_Aq, _Ar)
-			if _Ak then
-				_r.tween(_zS, 0.35, { Size = UDim2.fromOffset(_Aq, _Ar) }, "morph")
+			kb.size = Vector2.new(width, height)
+			if animate then
+				U.tween(panel, 0.35, { Size = UDim2.fromOffset(width, height) }, "morph")
 			else
-				_zS.Size = UDim2.fromOffset(_Aq, _Ar)
+				panel.Size = UDim2.fromOffset(width, height)
 			end
-			_Ab(_Ak)
+			place(animate)
 		end
 
-		
-		function _zL:_refreshKeybindList()
-			if _zR.visible then _Aj(true) end
+		-- called whenever a key is set or cleared from the 3 dots
+		function window:_refreshKeybindList()
+			if kb.visible then build(true) end
 		end
 
-		function _zL:_setKeybindList(_AB)
-			if _zR.visible == _AB then return end
-			_zR.visible = _AB
-			_zR.token += 1
-			local _AC = _zR.token
-			if _AB then
-				_Aj(false)
-				_zS.Visible = true
-				_zU.Scale = 0.94
-				_r.tween(_zU, 0.4, { Scale = 1 }, "settle")
-				_r.tween(_zS, 0.3, { GroupTransparency = 0 }, "fade")
-				_r.tween(_zT, 0.3, { Transparency = 0 }, "fade")
+		function window:_setKeybindList(on)
+			if kb.visible == on then return end
+			kb.visible = on
+			kb.token += 1
+			local mine = kb.token
+			if on then
+				build(false)
+				panel.Visible = true
+				scale.Scale = 0.94
+				U.tween(scale, 0.4, { Scale = 1 }, "settle")
+				U.tween(panel, 0.3, { GroupTransparency = 0 }, "fade")
+				U.tween(rim, 0.3, { Transparency = 0 }, "fade")
 			else
-				_r.tween(_zU, 0.25, { Scale = 0.94 }, "exit")
-				_r.tween(_zS, 0.25, { GroupTransparency = 1 }, "fade")
-				_r.tween(_zT, 0.25, { Transparency = 1 }, "fade")
+				U.tween(scale, 0.25, { Scale = 0.94 }, "exit")
+				U.tween(panel, 0.25, { GroupTransparency = 1 }, "fade")
+				U.tween(rim, 0.25, { Transparency = 1 }, "fade")
 				task.delay(0.4, function()
-					if _zR.token == _AC and not _zR.visible then _zS.Visible = false end
+					if kb.token == mine and not kb.visible then panel.Visible = false end
 				end)
 			end
 		end
 	end
 
-	
-	
-	
-	function _h:CreateWindow(_AD)
-		_AD = _AD or {}
-		_dq()
+	----------------------------------------------------------------
+	-- Library:CreateWindow
+	----------------------------------------------------------------
+	function Library:CreateWindow(config)
+		config = config or {}
+		ensureInit()
 
-		local _AE = setmetatable({
-			Name = tostring(_AD.name or "Window"),
+		local window = setmetatable({
+			Name = tostring(config.name or "Window"),
 			Tabs = {},
 			_values = {},
 			_all = {},
@@ -5652,85 +5716,89 @@ local _AS = (function()
 			_sectionCount = 0,
 			_open = true,
 			_openToken = 0,
-		}, _rO)
+		}, Window)
 
-		
-		_AE._paths = _u.paths(_AE.Name)
-		_u.ensure(_AE._paths)
-		local _AF = {
-			settings = _u.read(_AE._paths.settings),
-			last = _u.read(_AE._paths.extras .. "/LastSession.json"),
-			window = _u.read(_AE._paths.extras .. "/Window.json"),
+		-- RuinWare/<Script-Name>/: Settings.json, Configs/, Extras/ (last session, window position, mobile buttons)
+		window._paths = S.paths(window.Name)
+		S.ensure(window._paths)
+		local store = {
+			settings = S.read(window._paths.settings),
+			last = S.read(window._paths.extras .. "/LastSession.json"),
+			window = S.read(window._paths.extras .. "/Window.json"),
 		}
-		_AF.last.values = type(_AF.last.values) == "table" and _AF.last.values or {}
-		_AF.last.extras = type(_AF.last.extras) == "table" and _AF.last.extras or {}
-		_AE._store = _AF
-		local _AG = _AF.settings
-		_AE._settings = {
-			autoLoad = _AG.autoLoad == true,
-			protect = _AG.protect ~= false,
-			hidePill = _AG.hidePill == true,
-			notifications = _AG.notifications ~= false,
-			reopen = type(_AG.reopen) == "string" and _AG.reopen or "RightShift",
-			autoLoadConfig = _AG.autoLoadConfig == true,
-			autoLoadConfigName = type(_AG.autoLoadConfigName) == "string" and _AG.autoLoadConfigName or "",
-			autoSave = _AG.autoSave == true,
-			autoSaveName = type(_AG.autoSaveName) == "string" and _AG.autoSaveName or "",
-			showKeybinds = _AG.showKeybinds == true,
+		store.last.values = type(store.last.values) == "table" and store.last.values or {}
+		store.last.extras = type(store.last.extras) == "table" and store.last.extras or {}
+		window._store = store
+		local saved = store.settings
+		window._settings = {
+			autoLoad = saved.autoLoad == true,
+			protect = saved.protect ~= false,
+			hidePill = saved.hidePill == true,
+			notifications = saved.notifications ~= false,
+			reopen = type(saved.reopen) == "string" and saved.reopen or "RightShift",
+			autoLoadConfig = saved.autoLoadConfig == true,
+			autoLoadConfigName = type(saved.autoLoadConfigName) == "string" and saved.autoLoadConfigName or "",
+			autoSave = saved.autoSave == true,
+			autoSaveName = type(saved.autoSaveName) == "string" and saved.autoSaveName or "",
+			showKeybinds = saved.showKeybinds == true,
 		}
-		_v.enabled = _AE._settings.notifications
+		N.enabled = window._settings.notifications
 
-		
-		
-		if _AE._settings.autoLoadConfig and _AE._settings.autoLoadConfigName ~= "" then
-			local _AH = _AE._settings.autoLoadConfigName
-			local _AI = _u.read(_u.configs(_AE._paths)[_AH] or _u.configPath(_AE._paths, _AH))
-			if type(_AI.values) == "table" or type(_AI.extras) == "table" then
-				_AE._autoConfig = _AI
+		-- Auto Load Config: the picked configuration is read now, and every component takes its value from it
+		-- the moment it is created (so it works no matter how long your script takes to build the window)
+		if window._settings.autoLoadConfig and window._settings.autoLoadConfigName ~= "" then
+			local name = window._settings.autoLoadConfigName
+			local config = S.read(S.configs(window._paths)[name] or S.configPath(window._paths, name))
+			if type(config.values) == "table" or type(config.extras) == "table" then
+				window._autoConfig = config
 			end
 		end
 
-		
-		_AE.Flags = setmetatable({}, {
-			__index = function(_AJ, _AK) return _AE._values[_AK] end,
-			__newindex = function(_AL, _AM, _AN)
-				local _AO = _AE._all[_AM]
-				if _AO then _AO:_set(_AN) end
+		-- window.Flags.Name reads a value, window.Flags.Name = value writes it
+		window.Flags = setmetatable({}, {
+			__index = function(_, flag) return window._values[flag] end,
+			__newindex = function(_, flag, value)
+				local el = window._all[flag]
+				if el then el:_set(value) end
 			end,
-			__iter = function() return next, _AE._values end,
+			__iter = function() return next, window._values end,
 		})
 
-		_x.shell(_AE, _AD)
-		_x.header(_AE, _AD)
-		_x.sidebar(_AE)
-		_x.search(_AE)
-		_x.pill(_AE, _AD)
-		_x.mode(_AE)
-		_x.keybinds(_AE)
+		-- theme = "default" | "purple" | "ultra" (anything else, or nothing, is "default")
+		window._accent = U.themeAccent(config.theme)
+		U.setAccent(window._accent)
 
-		
-		local _AP = _x.newTab(_AE, { title = "Settings", icon = _l }, true)
-		_AE._settingsTab = _AP
-		_x.buildSettings(_AE, _AP)
-		_AE:_select(_AP)
-		if _AE._settings.showKeybinds then _AE:_setKeybindList(true) end
+		W.shell(window, config)
+		W.header(window, config)
+		W.sidebar(window)
+		W.search(window)
+		W.pill(window, config)
+		W.mode(window)
+		W.keybinds(window)
 
-		_h.Windows[#_h.Windows + 1] = _AE
-		_AE:_applyMode(false)
-		return _AE
+		-- the Settings tab (made first, listed last); it is what shows until you make a tab
+		local settingsTab = W.newTab(window, { title = "Settings", icon = ICON_SETTINGS }, true)
+		window._settingsTab = settingsTab
+		W.buildSettings(window, settingsTab)
+		window:_select(settingsTab)
+		if window._settings.showKeybinds then window:_setKeybindList(true) end
+
+		Library.Windows[#Library.Windows + 1] = window
+		window:_applyMode(false)
+		return window
 	end
 
-	
-	function _h:Notify(_AQ)
-		_dq()
-		_v.notify(_AQ)
+	-- notifications and toasts belong to the library, not to a window
+	function Library:Notify(props)
+		ensureInit()
+		N.notify(props)
 	end
 
-	function _h:Toast(_AR)
-		_dq()
-		_v.toast(_AR)
+	function Library:Toast(props)
+		ensureInit()
+		N.toast(props)
 	end
 
-                  	return _h
-              end)()
-return _AS
+	                 return Library
+                  end)()
+return Library
